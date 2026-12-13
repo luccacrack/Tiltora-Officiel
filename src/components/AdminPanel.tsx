@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Check, ShieldCheck } from 'lucide-react';
 import { formatThresholdCompact } from '../shared/credits';
 import type { PinballTableRecord, TableDifficulty } from '../shared/tableTypes';
-import { authFetch } from '../lib/Supabase';
+import { authFetch } from '../lib/supabase';
 
 interface AdminPanelProps {
   tables: PinballTableRecord[];
