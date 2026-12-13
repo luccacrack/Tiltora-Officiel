@@ -31,7 +31,7 @@ import {
   type TableDifficulty,
 } from '../shared/tableTypes';
 import { renderEditorPreview } from '../game/renderer';
-import { authFetch } from '../lib/firebase';
+import { authFetch } from '../lib/Supabase';
 import type { PlayerProfile } from '../types/app';
 
 interface TableEditorProps {
