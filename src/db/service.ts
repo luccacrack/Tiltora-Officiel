@@ -18,7 +18,7 @@ import {
   validateTableData,
 } from '../shared/tableTypes.ts';
 
-const ADMIN_EMAIL = (process.env['ADMIN_EMAIL'] || 'luccaldl20@gmail.com').toLowerCase();
+const ADMIN_EMAIL = (process.env['ADMIN_EMAIL'] || '').toLowerCase();
 
 export class AppServiceError extends Error {
   status: number;
