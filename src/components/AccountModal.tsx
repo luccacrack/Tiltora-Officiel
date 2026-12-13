@@ -6,7 +6,7 @@ import {
   formatCountdownMs,
   formatScore,
 } from '../shared/credits';
-import { authFetch } from '../lib/firebase';
+import { authFetch } from '../lib/Supabase';
 import type { PlayerProfile } from '../types/app';
 
 interface AccountModalProps {
