@@ -1,0 +1,2460 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  ListChecks,
+  Lock,
+  MousePointer,
+  Play,
+  Plus,
+  PlusCircle,
+  RotateCcw,
+  Send,
+  Sliders,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  PLAYFIELD_HEIGHT,
+  PLAYFIELD_WIDTH,
+  TABLE_THEMES,
+  createDefaultBaseTableData,
+  createEmptyTableData,
+  getAllRuleTargetOptions,
+  getRampControlPoint,
+  normalizeTableData,
+  validateTableData,
+  type PinballSequenceRule,
+  type PinballTableData,
+  type PinballTableRecord,
+  type SequenceRewardType,
+  type TableDifficulty,
+} from '../shared/tableTypes';
+import { renderEditorPreview } from '../game/renderer';
+import { authFetch } from '../lib/firebase';
+import type { PlayerProfile } from '../types/app';
+
+interface TableEditorProps {
+  profile: PlayerProfile | null;
+  editingTable: PinballTableRecord | null;
+  draftName: string;
+  draftDesc: string;
+  draftDifficulty: TableDifficulty;
+  draftData: PinballTableData;
+  isCurrentDraftTested: boolean;
+  onChangeDraft: (next: {
+    name: string;
+    description: string;
+    difficulty: TableDifficulty;
+    tableData: PinballTableData;
+  }) => void;
+  onCancelEdit: () => void;
+  onTestTable: (previewRecord: PinballTableRecord) => void;
+  onPublished: (saved: PinballTableRecord, bonusCleared?: boolean) => void;
+  onRequireSignIn: () => void;
+}
+
+type EditorTool =
+  | 'select'
+  | 'bumper'
+  | 'target'
+  | 'lane'
+  | 'ramp'
+  | 'spinner'
+  | 'scoop'
+  | 'post'
+  | 'upperFlipper'
+  | 'slingshot'
+  | 'wall';
+
+type DragKind = 'element' | 'ramp-exit' | 'ramp-ctrl' | 'wall-p1' | 'wall-p2';
+
+interface DragSession {
+  id: string;
+  kind: DragKind;
+}
+
+type RightPanelTab = 'design' | 'rules';
+
+function uid(prefix: string) {
+  return `${prefix}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function getFlipperGapPreset(flippers: PinballTableData['flippers']): 'serre' | 'standard' | 'pro' {
+  const span = flippers.rightX - flippers.leftX;
+  if (span <= 150) return 'serre';
+  if (span >= 164) return 'pro';
+  return 'standard';
+}
+
+export function TableEditor({
+  profile,
+  editingTable,
+  draftName,
+  draftDesc,
+  draftDifficulty,
+  draftData,
+  isCurrentDraftTested,
+  onChangeDraft,
+  onCancelEdit,
+  onTestTable,
+  onPublished,
+  onRequireSignIn,
+}: TableEditorProps) {
+  const normalizedData = useMemo(() => normalizeTableData(draftData), [draftData]);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [tool, setTool] = useState<EditorTool>('select');
+  const [rightTab, setRightTab] = useState<RightPanelTab>('design');
+  const [selectedId, setSelectedId] = useState<string | null>(
+    normalizedData.bumpers[0]?.id ?? null,
+  );
+  const [dragSession, setDragSession] = useState<DragSession | null>(null);
+  const dragPrevRef = useRef<{ x: number; y: number } | null>(null);
+
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [undoData, setUndoData] = useState<PinballTableData | null>(null);
+  const [publishing, setPublishing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    renderEditorPreview(ctx, normalizedData, selectedId);
+  }, [normalizedData, selectedId]);
+
+  const updateTableData = useCallback(
+    (updater: (prev: PinballTableData) => PinballTableData) => {
+      onChangeDraft({
+        name: draftName,
+        description: draftDesc,
+        difficulty: draftDifficulty,
+        tableData: updater(normalizedData),
+      });
+    },
+    [draftDesc, draftDifficulty, draftName, normalizedData, onChangeDraft],
+  );
+
+  const deleteSelected = useCallback(() => {
+    if (!selectedId) return;
+    updateTableData((prev) => {
+      const nextRules = prev.rules
+        ? {
+            ...prev.rules,
+            sequences: prev.rules.sequences.map((seq) => ({
+              ...seq,
+              elementIds: seq.elementIds.filter((id) => id !== selectedId),
+            })),
+            multiball: {
+              ...prev.rules.multiball,
+              elementIds: prev.rules.multiball.elementIds.filter((id) => id !== selectedId),
+              jackpotElementIds: prev.rules.multiball.jackpotElementIds.filter(
+                (id) => id !== selectedId,
+              ),
+            },
+          }
+        : undefined;
+
+      return {
+        ...prev,
+        bumpers: prev.bumpers.filter((b) => b.id !== selectedId),
+        targets: prev.targets.filter((t) => t.id !== selectedId),
+        lanes: prev.lanes.filter((l) => l.id !== selectedId),
+        ramps: (prev.ramps ?? []).filter((r) => r.id !== selectedId),
+        spinners: (prev.spinners ?? []).filter((sp) => sp.id !== selectedId),
+        scoops: (prev.scoops ?? []).filter((sc) => sc.id !== selectedId),
+        posts: (prev.posts ?? []).filter((p) => p.id !== selectedId),
+        upperFlippers: (prev.upperFlippers ?? []).filter((uf) => uf.id !== selectedId),
+        slingshots: prev.slingshots.filter((s) => s.id !== selectedId),
+        walls: prev.walls.filter((w) => w.id !== selectedId),
+        rules: nextRules,
+      };
+    });
+    setSelectedId(null);
+  }, [selectedId, updateTableData]);
+
+  // Touche Suppr / Backspace pour supprimer l'élément sélectionné (hors champs de texte)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+      const active = document.activeElement;
+      if (
+        active &&
+        (active.tagName === 'INPUT' ||
+          active.tagName === 'TEXTAREA' ||
+          active.tagName === 'SELECT' ||
+          (active as HTMLElement).isContentEditable)
+      ) {
+        return;
+      }
+      if (selectedId) {
+        e.preventDefault();
+        deleteSelected();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [deleteSelected, selectedId]);
+
+  const toPlayfieldCoords = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current!;
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.round(((e.clientX - rect.left) / rect.width) * PLAYFIELD_WIDTH);
+    const y = Math.round(((e.clientY - rect.top) / rect.height) * PLAYFIELD_HEIGHT);
+    return {
+      x: Math.max(24, Math.min(410, x)),
+      y: Math.max(46, Math.min(660, y)),
+    };
+  };
+
+  const findHandleAt = (x: number, y: number): DragSession | null => {
+    if (!selectedId) return null;
+    const r = (normalizedData.ramps ?? []).find((item) => item.id === selectedId);
+    if (r) {
+      const { cx, cy } = getRampControlPoint(r);
+      if (Math.hypot(x - r.exitX, y - r.exitY) <= 15) {
+        return { id: r.id, kind: 'ramp-exit' };
+      }
+      if (Math.hypot(x - cx, y - cy) <= 14) {
+        return { id: r.id, kind: 'ramp-ctrl' };
+      }
+    }
+    const w = normalizedData.walls.find((item) => item.id === selectedId);
+    if (w) {
+      if (Math.hypot(x - w.x1, y - w.y1) <= 14) {
+        return { id: w.id, kind: 'wall-p1' };
+      }
+      if (Math.hypot(x - w.x2, y - w.y2) <= 14) {
+        return { id: w.id, kind: 'wall-p2' };
+      }
+    }
+    return null;
+  };
+
+  const findElementAt = (x: number, y: number): string | null => {
+    for (const uf of normalizedData.upperFlippers ?? []) {
+      if (Math.hypot(x - uf.x, y - uf.y) <= 22) return uf.id;
+    }
+    for (const b of normalizedData.bumpers) {
+      if (Math.hypot(x - b.x, y - b.y) <= b.radius + 8) return b.id;
+    }
+    for (const t of normalizedData.targets) {
+      if (Math.abs(x - t.x) <= 18 && Math.abs(y - t.y) <= 24) return t.id;
+    }
+    for (const l of normalizedData.lanes) {
+      if (Math.abs(x - l.x) <= l.width / 2 + 6 && Math.abs(y - l.y) <= l.height / 2 + 6) {
+        return l.id;
+      }
+    }
+    for (const r of normalizedData.ramps ?? []) {
+      if (Math.hypot(x - r.x, y - r.y) <= r.radius + 8) return r.id;
+    }
+    for (const sp of normalizedData.spinners ?? []) {
+      if (Math.abs(x - sp.x) <= sp.width / 2 + 8 && Math.abs(y - sp.y) <= 16) return sp.id;
+    }
+    for (const sc of normalizedData.scoops ?? []) {
+      if (Math.hypot(x - sc.x, y - sc.y) <= sc.radius + 8) return sc.id;
+    }
+    for (const p of normalizedData.posts ?? []) {
+      if (Math.hypot(x - p.x, y - p.y) <= p.radius + 8) return p.id;
+    }
+    for (const s of normalizedData.slingshots) {
+      const cx = (s.x1 + s.x2 + s.x3) / 3;
+      const cy = (s.y1 + s.y2 + s.y3) / 3;
+      if (Math.hypot(x - cx, y - cy) <= 36) return s.id;
+    }
+    for (const w of normalizedData.walls) {
+      const dx = w.x2 - w.x1;
+      const dy = w.y2 - w.y1;
+      const lenSq = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((x - w.x1) * dx + (y - w.y1) * dy) / lenSq));
+      const px = w.x1 + t * dx;
+      const py = w.y1 + t * dy;
+      if (Math.hypot(x - px, y - py) <= 16) return w.id;
+    }
+    return null;
+  };
+
+  const handleCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const { x, y } = toPlayfieldCoords(e);
+    setError(null);
+    setSuccessMsg(null);
+    setConfirmClear(false);
+
+    if (tool === 'select') {
+      const handleHit = findHandleAt(x, y);
+      if (handleHit) {
+        setDragSession(handleHit);
+        dragPrevRef.current = { x, y };
+        return;
+      }
+
+      const hit = findElementAt(x, y);
+      setSelectedId(hit);
+      if (hit) {
+        setDragSession({ id: hit, kind: 'element' });
+        dragPrevRef.current = { x, y };
+      }
+      return;
+    }
+
+    if (tool === 'bumper') {
+      const id = uid('b');
+      updateTableData((prev) => ({
+        ...prev,
+        bumpers: [
+          ...prev.bumpers,
+          { id, x, y, radius: 22, points: 250_000, label: `B${prev.bumpers.length + 1}` },
+        ],
+      }));
+      setSelectedId(id);
+      setTool('select');
+      return;
+    }
+
+    if (tool === 'target') {
+      const id = uid('t');
+      updateTableData((prev) => ({
+        ...prev,
+        targets: [
+          ...prev.targets,
+          {
+            id,
+            x,
+            y,
+            width: 14,
+            height: 34,
+            angle: 0,
+            points: 650_000,
+            multiplierBoost: 1,
+            label: `C${prev.targets.length + 1}`,
+          },
+        ],
+      }));
+      setSelectedId(id);
+      setTool('select');
+      return;
+    }
+
+    if (tool === 'lane') {
+      const id = uid('l');
+      updateTableData((prev) => ({
+        ...prev,
+        lanes: [
+          ...prev.lanes,
+          {
+            id,
+            x,
+            y,
+            width: 40,
+            height: 28,
+            points: 850_000,
+            multiplierBoost: 1,
+            label: `L${prev.lanes.length + 1}`,
+          },
+        ],
+      }));
+      setSelectedId(id);
+      setTool('select');
+      return;
+    }
+
+    if (tool === 'ramp') {
+      const id = uid('r');
+      const exitX = x < 224 ? 39 : 397;
+      const exitY = 516;
+      const ctrlX = x < 224 ? 40 : 395;
+      const ctrlY = Math.max(52, Math.min(y - 70, 120));
+      updateTableData((prev) => ({
+        ...prev,
+        ramps: [
+          ...(prev.ramps ?? []),
+          {
+            id,
+            x,
+            y,
+            ctrlX,
+            ctrlY,
+            exitX,
+            exitY,
+            radius: 19,
+            points: 2_000_000,
+            label: `R${(prev.ramps?.length ?? 0) + 1}`,
+          },
+        ],
+      }));
+      setSelectedId(id);
+      setTool('select');
+      return;
+    }
+
+    if (tool === 'spinner') {
+      const id = uid('sp');
+      updateTableData((prev) => ({
+        ...prev,
+        spinners: [
+          ...(prev.spinners ?? []),
+          {
+            id,
+            x,
+            y,
+            width: 32,
+            angle: 0,
+            pointsPerSpin: 180_000,
+            label: `SP${(prev.spinners?.length ?? 0) + 1}`,
+          },
+        ],
+      }));
+      setSelectedId(id);
+      setTool('select');
+      return;
+    }
+
+    if (tool === 'scoop') {
+      const id = uid('sc');
+      updateTableData((prev) => ({
+        ...prev,
+        scoops: [
+          ...(prev.scoops ?? []),
+          {
+            id,
+            x,
+            y,
+            radius: 14,
+            ejectVx: x < 224 ? 95 : -95,
+            ejectVy: 320,
+            points: 1_800_000,
+            label: `LK${(prev.scoops?.length ?? 0) + 1}`,
+          },
+        ],
+      }));
+      setSelectedId(id);
+      setTool('select');
+      return;
+    }
+
+    if (tool === 'post') {
+      const id = uid('p');
+      updateTableData((prev) => ({
+        ...prev,
+        posts: [
+          ...(prev.posts ?? []),
+          {
+            id,
+            x,
+            y,
+            radius: 7,
+            elasticity: 0.85,
+            label: `P${(prev.posts?.length ?? 0) + 1}`,
+          },
+        ],
+      }));
+      setSelectedId(id);
+      setTool('select');
+      return;
+    }
+
+    if (tool === 'upperFlipper') {
+      const id = uid('uf');
+      const side: 'left' | 'right' = x < 224 ? 'left' : 'right';
+      const anchorX = side === 'left' ? Math.min(x, 80) : Math.max(x, 360);
+      updateTableData((prev) => ({
+        ...prev,
+        upperFlippers: [
+          ...(prev.upperFlippers ?? []),
+          {
+            id,
+            side,
+            x: anchorX,
+            y,
+            length: 42,
+            label: `FH${(prev.upperFlippers?.length ?? 0) + 1}`,
+          },
+        ],
+      }));
+      setSelectedId(id);
+      setTool('select');
+      return;
+    }
+
+    if (tool === 'slingshot') {
+      const id = uid('s');
+      updateTableData((prev) => ({
+        ...prev,
+        slingshots: [
+          ...prev.slingshots,
+          {
+            id,
+            x1: x - 20,
+            y1: y - 40,
+            x2: x - 20,
+            y2: y + 35,
+            x3: x + 28,
+            y3: y + 48,
+            bounceForce: 540,
+            points: 150_000,
+          },
+        ],
+      }));
+      setSelectedId(id);
+      setTool('select');
+      return;
+    }
+
+    if (tool === 'wall') {
+      const id = uid('w');
+      updateTableData((prev) => ({
+        ...prev,
+        walls: [
+          ...prev.walls,
+          { id, x1: x - 38, y1: y, x2: x + 38, y2: y + 14, elasticity: 0.72 },
+        ],
+      }));
+      setSelectedId(id);
+      setTool('select');
+    }
+  };
+
+  const handleCanvasMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!dragSession || !dragPrevRef.current) return;
+    const { x, y } = toPlayfieldCoords(e);
+    const dx = x - dragPrevRef.current.x;
+    const dy = y - dragPrevRef.current.y;
+    if (dx === 0 && dy === 0) return;
+    dragPrevRef.current = { x, y };
+
+    if (dragSession.kind === 'ramp-exit') {
+      updateTableData((prev) => ({
+        ...prev,
+        ramps: (prev.ramps ?? []).map((r) =>
+          r.id === dragSession.id ? { ...r, exitX: x, exitY: y } : r,
+        ),
+      }));
+      return;
+    }
+
+    if (dragSession.kind === 'ramp-ctrl') {
+      updateTableData((prev) => ({
+        ...prev,
+        ramps: (prev.ramps ?? []).map((r) =>
+          r.id === dragSession.id ? { ...r, ctrlX: x, ctrlY: y } : r,
+        ),
+      }));
+      return;
+    }
+
+    if (dragSession.kind === 'wall-p1') {
+      updateTableData((prev) => ({
+        ...prev,
+        walls: prev.walls.map((w) => (w.id === dragSession.id ? { ...w, x1: x, y1: y } : w)),
+      }));
+      return;
+    }
+
+    if (dragSession.kind === 'wall-p2') {
+      updateTableData((prev) => ({
+        ...prev,
+        walls: prev.walls.map((w) => (w.id === dragSession.id ? { ...w, x2: x, y2: y } : w)),
+      }));
+      return;
+    }
+
+    updateTableData((prev) => ({
+      ...prev,
+      bumpers: prev.bumpers.map((b) =>
+        b.id === dragSession.id ? { ...b, x: b.x + dx, y: b.y + dy } : b,
+      ),
+      targets: prev.targets.map((t) =>
+        t.id === dragSession.id ? { ...t, x: t.x + dx, y: t.y + dy } : t,
+      ),
+      lanes: prev.lanes.map((l) =>
+        l.id === dragSession.id ? { ...l, x: l.x + dx, y: l.y + dy } : l,
+      ),
+      ramps: (prev.ramps ?? []).map((r) =>
+        r.id === dragSession.id ? { ...r, x: r.x + dx, y: r.y + dy } : r,
+      ),
+      spinners: (prev.spinners ?? []).map((sp) =>
+        sp.id === dragSession.id ? { ...sp, x: sp.x + dx, y: sp.y + dy } : sp,
+      ),
+      scoops: (prev.scoops ?? []).map((sc) =>
+        sc.id === dragSession.id ? { ...sc, x: sc.x + dx, y: sc.y + dy } : sc,
+      ),
+      posts: (prev.posts ?? []).map((p) =>
+        p.id === dragSession.id ? { ...p, x: p.x + dx, y: p.y + dy } : p,
+      ),
+      upperFlippers: (prev.upperFlippers ?? []).map((uf) =>
+        uf.id === dragSession.id ? { ...uf, x: uf.x + dx, y: uf.y + dy } : uf,
+      ),
+      slingshots: prev.slingshots.map((s) =>
+        s.id === dragSession.id
+          ? {
+              ...s,
+              x1: s.x1 + dx,
+              y1: s.y1 + dy,
+              x2: s.x2 + dx,
+              y2: s.y2 + dy,
+              x3: s.x3 + dx,
+              y3: s.y3 + dy,
+            }
+          : s,
+      ),
+      walls: prev.walls.map((w) =>
+        w.id === dragSession.id
+          ? { ...w, x1: w.x1 + dx, y1: w.y1 + dy, x2: w.x2 + dx, y2: w.y2 + dy }
+          : w,
+      ),
+    }));
+  };
+
+  const handleCanvasMouseUp = () => {
+    setDragSession(null);
+    dragPrevRef.current = null;
+  };
+
+  const handleClearAll = () => {
+    if (!confirmClear) {
+      setConfirmClear(true);
+      return;
+    }
+    setUndoData(normalizedData);
+    setConfirmClear(false);
+    setSelectedId(null);
+    updateTableData((prev) => ({
+      ...createEmptyTableData(),
+      theme: prev.theme,
+      physics: prev.physics,
+      outlaneConfig: prev.outlaneConfig,
+      flippers: prev.flippers,
+    }));
+  };
+
+  const handleUndoClear = () => {
+    if (!undoData) return;
+    updateTableData(() => undoData);
+    setUndoData(null);
+  };
+
+  const ruleOptions = useMemo(() => getAllRuleTargetOptions(normalizedData), [normalizedData]);
+  const ruleOptionById = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const o of ruleOptions) m.set(o.id, o.displayName);
+    return m;
+  }, [ruleOptions]);
+
+  const selectedBumper = normalizedData.bumpers.find((b) => b.id === selectedId);
+  const selectedTarget = normalizedData.targets.find((t) => t.id === selectedId);
+  const selectedLane = normalizedData.lanes.find((l) => l.id === selectedId);
+  const selectedRamp = (normalizedData.ramps ?? []).find((r) => r.id === selectedId);
+  const selectedSpinner = (normalizedData.spinners ?? []).find((sp) => sp.id === selectedId);
+  const selectedScoop = (normalizedData.scoops ?? []).find((sc) => sc.id === selectedId);
+  const selectedPost = (normalizedData.posts ?? []).find((p) => p.id === selectedId);
+  const selectedUpperFlipper = (normalizedData.upperFlippers ?? []).find(
+    (uf) => uf.id === selectedId,
+  );
+  const selectedWall = normalizedData.walls.find((w) => w.id === selectedId);
+  const selectedSling = normalizedData.slingshots.find((s) => s.id === selectedId);
+
+  const handleTest = () => {
+    const err = validateTableData(normalizedData);
+    if (err) {
+      setError(err);
+      return;
+    }
+    onTestTable({
+      id: 0,
+      name: draftName.trim() || 'Table en cours de test',
+      description: draftDesc.trim() || 'Aperçu interactif depuis l’éditeur.',
+      creatorId: profile?.id ?? 0,
+      creatorPseudo: profile?.pseudo ?? 'Créateur',
+      isOfficial: false,
+      isAdminVerified: false,
+      bonusThreshold: 0,
+      difficulty: draftDifficulty,
+      tableData: normalizedData,
+      playCount: 0,
+      topScore: 0,
+      topPlayerPseudo: null,
+      createdAt: new Date().toISOString(),
+    });
+  };
+
+  const handlePublish = async () => {
+    setError(null);
+    setSuccessMsg(null);
+    if (!isCurrentDraftTested) {
+      setError('Terminez au moins 1 partie test complète sur votre table avant de publier.');
+      return;
+    }
+    if (!profile) {
+      onRequireSignIn();
+      return;
+    }
+    const validationErr = validateTableData(normalizedData);
+    if (validationErr) {
+      setError(validationErr);
+      return;
+    }
+    setPublishing(true);
+    try {
+      const endpoint = editingTable ? `/api/tables/${editingTable.id}` : '/api/tables';
+      const method = editingTable ? 'PUT' : 'POST';
+      const res = await authFetch(endpoint, {
+        method,
+        body: JSON.stringify({
+          name: draftName,
+          description: draftDesc,
+          difficulty: draftDifficulty,
+          tableData: normalizedData,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Enregistrement impossible.');
+      }
+      setSuccessMsg(
+        data.bonusCleared
+          ? 'Table mise à jour : le bonus Admin +3 crédits a été retiré suite à la modification.'
+          : editingTable
+            ? 'Table publiée mise à jour avec succès.'
+            : 'Table publiée dans la Communauté (en attente de validation Admin pour le bonus).',
+      );
+      onPublished(data.table, Boolean(data.bonusCleared));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur réseau.');
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const rules = normalizedData.rules!;
+  const flipperPreset = getFlipperGapPreset(normalizedData.flippers);
+  const outlanesEnabled = normalizedData.outlaneConfig?.enabled !== false;
+
+  const wallMetrics = useMemo(() => {
+    if (!selectedWall) return null;
+    const dx = selectedWall.x2 - selectedWall.x1;
+    const dy = selectedWall.y2 - selectedWall.y1;
+    return {
+      cx: (selectedWall.x1 + selectedWall.x2) / 2,
+      cy: (selectedWall.y1 + selectedWall.y2) / 2,
+      length: Math.max(20, Math.round(Math.hypot(dx, dy))),
+      angleDeg: Math.round((Math.atan2(dy, dx) * 180) / Math.PI),
+    };
+  }, [selectedWall]);
+
+  const scoopMetrics = useMemo(() => {
+    if (!selectedScoop) return null;
+    return {
+      angleDeg: Math.round(
+        ((Math.atan2(selectedScoop.ejectVy, selectedScoop.ejectVx) * 180) / Math.PI + 360) % 360,
+      ),
+      force: Math.max(150, Math.round(Math.hypot(selectedScoop.ejectVx, selectedScoop.ejectVy))),
+    };
+  }, [selectedScoop]);
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-white">Éditeur de Flipper</h1>
+          <p className="mt-1 text-sm text-slate-400">
+            Orientez chaque mur, tracez vos rampes filaires jusqu’aux couloirs, ajoutez un batteur haut et programmez pouvoirs &amp; Multibille.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {undoData && (
+            <button
+              type="button"
+              onClick={handleUndoClear}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-sky-500/50 bg-sky-950/60 text-xs font-medium text-sky-200 hover:bg-sky-900/60 transition-colors whitespace-nowrap shrink-0"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Annuler la suppression</span>
+            </button>
+          )}
+
+          {confirmClear ? (
+            <div className="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleClearAll}
+                className="px-3.5 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-500 transition-colors whitespace-nowrap shrink-0"
+              >
+                Confirmer tout vider
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmClear(false)}
+                className="px-3 py-2 rounded-lg border border-slate-700 bg-slate-800 text-xs text-slate-300 hover:text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                Annuler
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleClearAll}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-rose-500/40 bg-rose-950/40 text-xs font-medium text-rose-200 hover:bg-rose-900/50 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Tout supprimer</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setConfirmClear(false);
+              onChangeDraft({
+                name: draftName,
+                description: draftDesc,
+                difficulty: draftDifficulty,
+                tableData: createDefaultBaseTableData(0),
+              });
+            }}
+            className="px-3.5 py-2 rounded-lg border border-slate-700 bg-slate-800/80 text-xs font-medium text-slate-200 hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
+          >
+            Modèle par défaut
+          </button>
+
+          <button
+            type="button"
+            onClick={handleTest}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-amber-500/60 bg-amber-500/15 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Play className="w-3.5 h-3.5 fill-current" />
+            <span>Tester la table</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={publishing || !isCurrentDraftTested}
+            onClick={handlePublish}
+            title={
+              isCurrentDraftTested
+                ? editingTable
+                  ? 'Enregistrer les modifications de cette table'
+                  : 'Publier cette table dans la Communauté'
+                : 'Terminez 1 partie test avant de publier'
+            }
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-500 text-slate-950 text-xs font-semibold hover:bg-amber-400 transition-colors disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+          >
+            {isCurrentDraftTested ? <Send className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+            <span>
+              {editingTable
+                ? publishing
+                  ? 'Enregistrement...'
+                  : 'Enregistrer les modifications'
+                : publishing
+                  ? 'Publication...'
+                  : 'Publier dans la Communauté'}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {editingTable && (
+        <div className="rounded-lg border border-sky-500/40 bg-sky-950/40 px-4 py-3 text-xs text-sky-100 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <p className="font-semibold text-sky-200">
+              Modification de la table publiée : {editingTable.name}
+            </p>
+            {!editingTable.isOfficial &&
+              (editingTable.isAdminVerified || editingTable.bonusThreshold > 0) && (
+                <p className="text-amber-300">
+                  Attention : cette table communautaire possède une validation Admin (+3 crédits). Enregistrer vos modifications supprimera ce bonus jusqu’à nouvelle validation.
+                </p>
+              )}
+          </div>
+          <button
+            type="button"
+            onClick={onCancelEdit}
+            className="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-900 text-slate-200 hover:text-white transition-colors whitespace-nowrap shrink-0"
+          >
+            Quitter l’édition (nouvelle table)
+          </button>
+        </div>
+      )}
+
+      {/* Statut obligatoire du test avant publication */}
+      <div
+        data-testid="editor-publish-gate"
+        className={`rounded-lg border px-4 py-2.5 text-xs flex items-center gap-2 ${
+          isCurrentDraftTested
+            ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-200'
+            : 'border-amber-500/35 bg-amber-950/30 text-amber-200'
+        }`}
+      >
+        {isCurrentDraftTested ? (
+          <>
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+            <span>
+              {editingTable
+                ? 'Version testée : vous pouvez enregistrer vos modifications.'
+                : 'Partie test validée sur cette configuration : la publication dans la Communauté est déverrouillée.'}
+            </span>
+          </>
+        ) : (
+          <>
+            <Lock className="w-4 h-4 shrink-0 text-amber-400" />
+            <span>
+              {editingTable
+                ? 'La table a été modifiée : terminez 1 partie test complète (3 billes) avant d’enregistrer.'
+                : 'Fais au moins 1 partie test complète (jusqu’à la fin des 3 billes) sur ta table avant de la publier.'}
+            </span>
+          </>
+        )}
+      </div>
+
+      {error && (
+        <div className="rounded-lg border border-rose-500/40 bg-rose-950/60 px-4 py-3 text-xs text-rose-200">
+          {error}
+        </div>
+      )}
+      {successMsg && (
+        <div className="rounded-lg border border-emerald-500/40 bg-emerald-950/50 px-4 py-3 text-xs text-emerald-200">
+          {successMsg}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-[440px_1fr] gap-6 items-start">
+        {/* Zone Canvas éditeur */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap gap-1.5 rounded-lg border border-slate-800 bg-[#131823] p-2">
+            {(
+              [
+                ['select', 'Déplacer', MousePointer],
+                ['bumper', '+ Bumper', PlusCircle],
+                ['target', '+ Cible', PlusCircle],
+                ['lane', '+ Couloir', PlusCircle],
+                ['ramp', '+ Rampe', PlusCircle],
+                ['spinner', '+ Moulinet', PlusCircle],
+                ['scoop', '+ Trou Lock', PlusCircle],
+                ['post', '+ Plot', PlusCircle],
+                ['upperFlipper', '+ Batteur haut', PlusCircle],
+                ['slingshot', '+ Slingshot', PlusCircle],
+                ['wall', '+ Mur', PlusCircle],
+              ] as const
+            ).map(([key, label, Icon]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setTool(key)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  tool === key
+                    ? 'bg-amber-500 text-slate-950 font-semibold'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="rounded-xl border border-slate-800 bg-[#111622] p-1.5">
+            <canvas
+              ref={canvasRef}
+              width={PLAYFIELD_WIDTH}
+              height={PLAYFIELD_HEIGHT}
+              data-testid="editor-canvas"
+              onMouseDown={handleCanvasMouseDown}
+              onMouseMove={handleCanvasMouseMove}
+              onMouseUp={handleCanvasMouseUp}
+              onMouseLeave={handleCanvasMouseUp}
+              className="max-h-[calc(100vh-250px)] w-auto max-w-full mx-auto block rounded-lg cursor-crosshair aspect-[480/780]"
+            />
+          </div>
+        </div>
+
+        {/* Panneau droit : Onglets Plateau / Règles & Pouvoirs */}
+        <div className="space-y-5">
+          <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#131823] border border-slate-800">
+            <button
+              type="button"
+              onClick={() => setRightTab('design')}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-md text-xs font-medium transition-colors ${
+                rightTab === 'design'
+                  ? 'bg-amber-500 text-slate-950 font-semibold'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Sliders className="w-3.5 h-3.5" />
+              <span>Plateau &amp; Élément</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setRightTab('rules')}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-md text-xs font-medium transition-colors ${
+                rightTab === 'rules'
+                  ? 'bg-amber-500 text-slate-950 font-semibold'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <ListChecks className="w-3.5 h-3.5" />
+              <span>Règles : Séquences &amp; Pouvoirs</span>
+            </button>
+          </div>
+
+          {rightTab === 'design' && (
+            <div className="space-y-5">
+              {/* Inspecteur de l'élément sélectionné en premier pour visibilité immédiate */}
+              <div className="rounded-xl border border-slate-800 bg-[#131823] p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-base font-bold text-white">Élément sélectionné</h2>
+                  {selectedId && (
+                    <button
+                      type="button"
+                      onClick={deleteSelected}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-500/40 bg-rose-950/50 text-xs font-medium text-rose-200 hover:bg-rose-900/60 transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Supprimer (Suppr)</span>
+                    </button>
+                  )}
+                </div>
+
+                {!selectedId && (
+                  <p className="text-xs text-slate-400">
+                    Cliquez sur un élément du plateau pour le déplacer, tracer une rampe (poignées COURBE &amp; SORTIE), tourner un mur (poignées A &amp; B) ou appuyez sur Suppr pour l’effacer.
+                  </p>
+                )}
+
+                {selectedBumper && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                    <div>
+                      <label className="block text-slate-300">Nom / Repère (Règles)</label>
+                      <input
+                        type="text"
+                        maxLength={6}
+                        value={selectedBumper.label ?? ''}
+                        onChange={(e) => {
+                          const lbl = e.target.value;
+                          updateTableData((prev) => ({
+                            ...prev,
+                            bumpers: prev.bumpers.map((b) =>
+                              b.id === selectedBumper.id ? { ...b, label: lbl } : b,
+                            ),
+                          }));
+                        }}
+                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-300">Points par impact</label>
+                      <input
+                        type="number"
+                        min={1000}
+                        step={50000}
+                        value={selectedBumper.points}
+                        onChange={(e) => {
+                          const val = Math.max(1000, Number(e.target.value) || 1000);
+                          updateTableData((prev) => ({
+                            ...prev,
+                            bumpers: prev.bumpers.map((b) =>
+                              b.id === selectedBumper.id ? { ...b, points: val } : b,
+                            ),
+                          }));
+                        }}
+                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono-num"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-300">Rayon ({selectedBumper.radius}px)</label>
+                      <input
+                        type="range"
+                        min={16}
+                        max={34}
+                        value={selectedBumper.radius}
+                        onChange={(e) => {
+                          const r = Number(e.target.value);
+                          updateTableData((prev) => ({
+                            ...prev,
+                            bumpers: prev.bumpers.map((b) =>
+                              b.id === selectedBumper.id ? { ...b, radius: r } : b,
+                            ),
+                          }));
+                        }}
+                        className="mt-3 w-full accent-amber-500"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {selectedTarget && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+                    <div>
+                      <label className="block text-slate-300">Nom / Repère</label>
+                      <input
+                        type="text"
+                        maxLength={5}
+                        value={selectedTarget.label ?? ''}
+                        onChange={(e) => {
+                          const lbl = e.target.value;
+                          updateTableData((prev) => ({
+                            ...prev,
+                            targets: prev.targets.map((t) =>
+                              t.id === selectedTarget.id ? { ...t, label: lbl } : t,
+                            ),
+                          }));
+                        }}
+                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-300">Points de cible</label>
+                      <input
+                        type="number"
+                        min={1000}
+                        step={50000}
+                        value={selectedTarget.points}
+                        onChange={(e) => {
+                          const val = Math.max(1000, Number(e.target.value) || 1000);
+                          updateTableData((prev) => ({
+                            ...prev,
+                            targets: prev.targets.map((t) =>
+                              t.id === selectedTarget.id ? { ...t, points: val } : t,
+                            ),
+                          }));
+                        }}
+                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono-num"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-300">
+                        Rotation ({Math.round((selectedTarget.angle * 180) / Math.PI)}°)
+                      </label>
+                      <input
+                        type="range"
+                        min={-3.14}
+                        max={3.14}
+                        step={0.05}
+                        value={selectedTarget.angle}
+                        onChange={(e) => {
+                          const ang = Number(e.target.value);
+                          updateTableData((prev) => ({
+                            ...prev,
+                            targets: prev.targets.map((t) =>
+                              t.id === selectedTarget.id ? { ...t, angle: ang } : t,
+                            ),
+                          }));
+                        }}
+                        className="mt-3 w-full accent-amber-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-300">Longueur ({selectedTarget.height}px)</label>
+                      <input
+                        type="range"
+                        min={22}
+                        max={54}
+                        step={2}
+                        value={selectedTarget.height}
+                        onChange={(e) => {
+                          const h = Number(e.target.value);
+                          updateTableData((prev) => ({
+                            ...prev,
+                            targets: prev.targets.map((t) =>
+                              t.id === selectedTarget.id ? { ...t, height: h } : t,
+                            ),
+                          }));
+                        }}
+                        className="mt-3 w-full accent-amber-500"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {selectedLane && (
+                  <div className="grid grid-cols-2 gap-4 text-xs">
+                    <div>
+                      <label className="block text-slate-300">Points du couloir</label>
+                      <input
+                        type="number"
+                        min={1000}
+                        step={100000}
+                        value={selectedLane.points}
+                        onChange={(e) => {
+                          const val = Math.max(1000, Number(e.target.value) || 1000);
+                          updateTableData((prev) => ({
+                            ...prev,
+                            lanes: prev.lanes.map((l) =>
+                              l.id === selectedLane.id ? { ...l, points: val } : l,
+                            ),
+                          }));
+                        }}
+                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono-num"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-300">Lettre / Repère</label>
+                      <input
+                        type="text"
+                        maxLength={4}
+                        value={selectedLane.label}
+                        onChange={(e) => {
+                          const lbl = e.target.value;
+                          updateTableData((prev) => ({
+                            ...prev,
+                            lanes: prev.lanes.map((l) =>
+                              l.id === selectedLane.id ? { ...l, label: lbl } : l,
+                            ),
+                          }));
+                        }}
+                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {selectedRamp && (
+                  <div className="space-y-4 text-xs">
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-slate-300">Nom de rampe</label>
+                        <input
+                          type="text"
+                          maxLength={8}
+                          value={selectedRamp.label}
+                          onChange={(e) => {
+                            const lbl = e.target.value;
+                            updateTableData((prev) => ({
+                              ...prev,
+                              ramps: (prev.ramps ?? []).map((r) =>
+                                r.id === selectedRamp.id ? { ...r, label: lbl } : r,
+                              ),
+                            }));
+                          }}
+                          className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-300">Points de rampe</label>
+                        <input
+                          type="number"
+                          min={1000}
+                          step={100000}
+                          value={selectedRamp.points}
+                          onChange={(e) => {
+                            const val = Math.max(1000, Number(e.target.value) || 1000);
+                            updateTableData((prev) => ({
+                              ...prev,
+                              ramps: (prev.ramps ?? []).map((r) =>
+                                r.id === selectedRamp.id ? { ...r, points: val } : r,
+                              ),
+                            }));
+                          }}
+                          className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono-num"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-slate-300">
+                          Sortie X ({selectedRamp.exitX}px)
+                        </label>
+                        <input
+                          type="range"
+                          min={34}
+                          max={402}
+                          value={selectedRamp.exitX}
+                          onChange={(e) => {
+                            const exitX = Number(e.target.value);
+                            updateTableData((prev) => ({
+                              ...prev,
+                              ramps: (prev.ramps ?? []).map((r) =>
+                                r.id === selectedRamp.id ? { ...r, exitX } : r,
+                              ),
+                            }));
+                          }}
+                          className="mt-2 w-full accent-sky-400"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-300">
+                          Sortie Y ({selectedRamp.exitY}px)
+                        </label>
+                        <input
+                          type="range"
+                          min={160}
+                          max={560}
+                          value={selectedRamp.exitY}
+                          onChange={(e) => {
+                            const exitY = Number(e.target.value);
+                            updateTableData((prev) => ({
+                              ...prev,
+                              ramps: (prev.ramps ?? []).map((r) =>
+                                r.id === selectedRamp.id ? { ...r, exitY } : r,
+                              ),
+                            }));
+                          }}
+                          className="mt-2 w-full accent-sky-400"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateTableData((prev) => ({
+                            ...prev,
+                            ramps: (prev.ramps ?? []).map((r) =>
+                              r.id === selectedRamp.id
+                                ? { ...r, ctrlX: 38, ctrlY: 84, exitX: 39, exitY: 516 }
+                                : r,
+                            ),
+                          }))
+                        }
+                        className="px-3 py-1.5 rounded-lg border border-sky-500/40 bg-sky-950/50 text-sky-200 hover:bg-sky-900/50 transition-colors"
+                      >
+                        Retour vers Inlane Gauche
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateTableData((prev) => ({
+                            ...prev,
+                            ramps: (prev.ramps ?? []).map((r) =>
+                              r.id === selectedRamp.id
+                                ? { ...r, ctrlX: 396, ctrlY: 84, exitX: 397, exitY: 516 }
+                                : r,
+                            ),
+                          }))
+                        }
+                        className="px-3 py-1.5 rounded-lg border border-sky-500/40 bg-sky-950/50 text-sky-200 hover:bg-sky-900/50 transition-colors"
+                      >
+                        Retour vers Inlane Droit
+                      </button>
+                      <span className="text-slate-400">
+                        Ou glissez directement SORTIE et COURBE sur le plateau.
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {selectedSpinner && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                    <div>
+                      <label className="block text-slate-300">Nom du moulinet</label>
+                      <input
+                        type="text"
+                        maxLength={6}
+                        value={selectedSpinner.label}
+                        onChange={(e) => {
+                          const lbl = e.target.value;
+                          updateTableData((prev) => ({
+                            ...prev,
+                            spinners: (prev.spinners ?? []).map((sp) =>
+                              sp.id === selectedSpinner.id ? { ...sp, label: lbl } : sp,
+                            ),
+                          }));
+                        }}
+                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-300">Points / demi-tour</label>
+                      <input
+                        type="number"
+                        min={1000}
+                        step={25000}
+                        value={selectedSpinner.pointsPerSpin}
+                        onChange={(e) => {
+                          const val = Math.max(1000, Number(e.target.value) || 1000);
+                          updateTableData((prev) => ({
+                            ...prev,
+                            spinners: (prev.spinners ?? []).map((sp) =>
+                              sp.id === selectedSpinner.id ? { ...sp, pointsPerSpin: val } : sp,
+                            ),
+                          }));
+                        }}
+                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono-num"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-300">
+                        Orientation ({Math.round((selectedSpinner.angle * 180) / Math.PI)}°)
+                      </label>
+                      <input
+                        type="range"
+                        min={-3.14}
+                        max={3.14}
+                        step={0.05}
+                        value={selectedSpinner.angle}
+                        onChange={(e) => {
+                          const ang = Number(e.target.value);
+                          updateTableData((prev) => ({
+                            ...prev,
+                            spinners: (prev.spinners ?? []).map((sp) =>
+                              sp.id === selectedSpinner.id ? { ...sp, angle: ang } : sp,
+                            ),
+                          }));
+                        }}
+                        className="mt-3 w-full accent-amber-500"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {selectedScoop && scoopMetrics && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+                    <div>
+                      <label className="block text-slate-300">Nom du Trou Lock</label>
+                      <input
+                        type="text"
+                        maxLength={6}
+                        value={selectedScoop.label}
+                        onChange={(e) => {
+                          const lbl = e.target.value;
+                          updateTableData((prev) => ({
+                            ...prev,
+                            scoops: (prev.scoops ?? []).map((sc) =>
+                              sc.id === selectedScoop.id ? { ...sc, label: lbl } : sc,
+                            ),
+                          }));
+                        }}
+                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-300">Points de capture</label>
+                      <input
+                        type="number"
+                        min={1000}
+                        step={100000}
+                        value={selectedScoop.points}
+                        onChange={(e) => {
+                          const val = Math.max(1000, Number(e.target.value) || 1000);
+                          updateTableData((prev) => ({
+                            ...prev,
+                            scoops: (prev.scoops ?? []).map((sc) =>
+                              sc.id === selectedScoop.id ? { ...sc, points: val } : sc,
+                            ),
+                          }));
+                        }}
+                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono-num"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-300">
+                        Angle d’éjection ({scoopMetrics.angleDeg}°)
+                      </label>
+                      <input
+                        type="range"
+                        min={0}
+                        max={355}
+                        step={5}
+                        value={scoopMetrics.angleDeg}
+                        onChange={(e) => {
+                          const rad = (Number(e.target.value) * Math.PI) / 180;
+                          const force = scoopMetrics.force;
+                          updateTableData((prev) => ({
+                            ...prev,
+                            scoops: (prev.scoops ?? []).map((sc) =>
+                              sc.id === selectedScoop.id
+                                ? {
+                                    ...sc,
+                                    ejectVx: Math.round(Math.cos(rad) * force),
+                                    ejectVy: Math.round(Math.sin(rad) * force),
+                                  }
+                                : sc,
+                            ),
+                          }));
+                        }}
+                        className="mt-3 w-full accent-amber-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-300">Force ({scoopMetrics.force})</label>
+                      <input
+                        type="range"
+                        min={160}
+                        max={480}
+                        step={15}
+                        value={scoopMetrics.force}
+                        onChange={(e) => {
+                          const rad = (scoopMetrics.angleDeg * Math.PI) / 180;
+                          const force = Number(e.target.value);
+                          updateTableData((prev) => ({
+                            ...prev,
+                            scoops: (prev.scoops ?? []).map((sc) =>
+                              sc.id === selectedScoop.id
+                                ? {
+                                    ...sc,
+                                    ejectVx: Math.round(Math.cos(rad) * force),
+                                    ejectVy: Math.round(Math.sin(rad) * force),
+                                  }
+                                : sc,
+                            ),
+                          }));
+                        }}
+                        className="mt-3 w-full accent-amber-500"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {selectedUpperFlipper && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                    <div>
+                      <label className="block text-slate-300">Côté d’actionnement</label>
+                      <select
+                        value={selectedUpperFlipper.side}
+                        onChange={(e) => {
+                          const side = e.target.value as 'left' | 'right';
+                          updateTableData((prev) => ({
+                            ...prev,
+                            upperFlippers: (prev.upperFlippers ?? []).map((uf) =>
+                              uf.id === selectedUpperFlipper.id ? { ...uf, side } : uf,
+                            ),
+                          }));
+                        }}
+                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                      >
+                        <option value="left">Batteur haut Gauche (←/Q)</option>
+                        <option value="right">Batteur haut Droit (→/D)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-slate-300">
+                        Longueur ({selectedUpperFlipper.length}px)
+                      </label>
+                      <input
+                        type="range"
+                        min={28}
+                        max={52}
+                        step={2}
+                        value={selectedUpperFlipper.length}
+                        onChange={(e) => {
+                          const len = Number(e.target.value);
+                          updateTableData((prev) => ({
+                            ...prev,
+                            upperFlippers: (prev.upperFlippers ?? []).map((uf) =>
+                              uf.id === selectedUpperFlipper.id ? { ...uf, length: len } : uf,
+                            ),
+                          }));
+                        }}
+                        className="mt-3 w-full accent-amber-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-300">Nom</label>
+                      <input
+                        type="text"
+                        maxLength={6}
+                        value={selectedUpperFlipper.label ?? ''}
+                        onChange={(e) => {
+                          const lbl = e.target.value;
+                          updateTableData((prev) => ({
+                            ...prev,
+                            upperFlippers: (prev.upperFlippers ?? []).map((uf) =>
+                              uf.id === selectedUpperFlipper.id ? { ...uf, label: lbl } : uf,
+                            ),
+                          }));
+                        }}
+                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {selectedPost && (
+                  <div className="grid grid-cols-2 gap-4 text-xs">
+                    <div>
+                      <label className="block text-slate-300">Rayon du plot ({selectedPost.radius}px)</label>
+                      <input
+                        type="range"
+                        min={5}
+                        max={14}
+                        value={selectedPost.radius}
+                        onChange={(e) => {
+                          const r = Number(e.target.value);
+                          updateTableData((prev) => ({
+                            ...prev,
+                            posts: (prev.posts ?? []).map((p) =>
+                              p.id === selectedPost.id ? { ...p, radius: r } : p,
+                            ),
+                          }));
+                        }}
+                        className="mt-3 w-full accent-amber-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-300">
+                        Rebond ({selectedPost.elasticity.toFixed(2)})
+                      </label>
+                      <input
+                        type="range"
+                        min={0.4}
+                        max={0.95}
+                        step={0.05}
+                        value={selectedPost.elasticity}
+                        onChange={(e) => {
+                          const el = Number(e.target.value);
+                          updateTableData((prev) => ({
+                            ...prev,
+                            posts: (prev.posts ?? []).map((p) =>
+                              p.id === selectedPost.id ? { ...p, elasticity: el } : p,
+                            ),
+                          }));
+                        }}
+                        className="mt-3 w-full accent-amber-500"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {selectedSling && (
+                  <div className="grid grid-cols-2 gap-4 text-xs">
+                    <div>
+                      <label className="block text-slate-300">Points par renvoi</label>
+                      <input
+                        type="number"
+                        min={1000}
+                        step={25000}
+                        value={selectedSling.points}
+                        onChange={(e) => {
+                          const val = Math.max(1000, Number(e.target.value) || 1000);
+                          updateTableData((prev) => ({
+                            ...prev,
+                            slingshots: prev.slingshots.map((s) =>
+                              s.id === selectedSling.id ? { ...s, points: val } : s,
+                            ),
+                          }));
+                        }}
+                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono-num"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-300">
+                        Puissance ({selectedSling.bounceForce})
+                      </label>
+                      <input
+                        type="range"
+                        min={300}
+                        max={750}
+                        step={20}
+                        value={selectedSling.bounceForce}
+                        onChange={(e) => {
+                          const f = Number(e.target.value);
+                          updateTableData((prev) => ({
+                            ...prev,
+                            slingshots: prev.slingshots.map((s) =>
+                              s.id === selectedSling.id ? { ...s, bounceForce: f } : s,
+                            ),
+                          }));
+                        }}
+                        className="mt-3 w-full accent-amber-500"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {selectedWall && wallMetrics && (
+                  <div className="space-y-3 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-slate-300">
+                          Orientation ({wallMetrics.angleDeg}°)
+                        </label>
+                        <input
+                          type="range"
+                          min={-180}
+                          max={180}
+                          step={5}
+                          value={wallMetrics.angleDeg}
+                          onChange={(e) => {
+                            const rad = (Number(e.target.value) * Math.PI) / 180;
+                            const half = wallMetrics.length / 2;
+                            updateTableData((prev) => ({
+                              ...prev,
+                              walls: prev.walls.map((w) =>
+                                w.id === selectedWall.id
+                                  ? {
+                                      ...w,
+                                      x1: Math.round(wallMetrics.cx - Math.cos(rad) * half),
+                                      y1: Math.round(wallMetrics.cy - Math.sin(rad) * half),
+                                      x2: Math.round(wallMetrics.cx + Math.cos(rad) * half),
+                                      y2: Math.round(wallMetrics.cy + Math.sin(rad) * half),
+                                    }
+                                  : w,
+                              ),
+                            }));
+                          }}
+                          className="mt-2 w-full accent-amber-500"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-slate-300">
+                          Longueur ({wallMetrics.length}px)
+                        </label>
+                        <input
+                          type="range"
+                          min={20}
+                          max={180}
+                          step={4}
+                          value={wallMetrics.length}
+                          onChange={(e) => {
+                            const rad = (wallMetrics.angleDeg * Math.PI) / 180;
+                            const half = Number(e.target.value) / 2;
+                            updateTableData((prev) => ({
+                              ...prev,
+                              walls: prev.walls.map((w) =>
+                                w.id === selectedWall.id
+                                  ? {
+                                      ...w,
+                                      x1: Math.round(wallMetrics.cx - Math.cos(rad) * half),
+                                      y1: Math.round(wallMetrics.cy - Math.sin(rad) * half),
+                                      x2: Math.round(wallMetrics.cx + Math.cos(rad) * half),
+                                      y2: Math.round(wallMetrics.cy + Math.sin(rad) * half),
+                                    }
+                                  : w,
+                              ),
+                            }));
+                          }}
+                          className="mt-2 w-full accent-amber-500"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-slate-300">
+                          Élasticité ({selectedWall.elasticity.toFixed(2)})
+                        </label>
+                        <input
+                          type="range"
+                          min={0.35}
+                          max={0.95}
+                          step={0.05}
+                          value={selectedWall.elasticity}
+                          onChange={(e) => {
+                            const el = Number(e.target.value);
+                            updateTableData((prev) => ({
+                              ...prev,
+                              walls: prev.walls.map((w) =>
+                                w.id === selectedWall.id ? { ...w, elasticity: el } : w,
+                              ),
+                            }));
+                          }}
+                          className="mt-2 w-full accent-amber-500"
+                        />
+                      </div>
+                    </div>
+                    <p className="text-slate-400">
+                      Astuce : tirez les poignées bleues A et B sur le plateau pour tourner ou étirer le mur librement.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* Réglages généraux du plateau */}
+              <div className="rounded-xl border border-slate-800 bg-[#131823] p-6 space-y-4">
+                <h2 className="text-base font-bold text-white">Réglages &amp; Physique du flipper</h2>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label htmlFor="editor-table-name" className="block text-xs font-medium text-slate-300">
+                      Nom de la table
+                    </label>
+                    <input
+                      id="editor-table-name"
+                      type="text"
+                      value={draftName}
+                      onChange={(e) =>
+                        onChangeDraft({
+                          name: e.target.value,
+                          description: draftDesc,
+                          difficulty: draftDifficulty,
+                          tableData: normalizedData,
+                        })
+                      }
+                      maxLength={50}
+                      className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="editor-table-diff" className="block text-xs font-medium text-slate-300">
+                      Difficulté estimée
+                    </label>
+                    <select
+                      id="editor-table-diff"
+                      value={draftDifficulty}
+                      onChange={(e) =>
+                        onChangeDraft({
+                          name: draftName,
+                          description: draftDesc,
+                          difficulty: e.target.value as TableDifficulty,
+                          tableData: normalizedData,
+                        })
+                      }
+                      className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500"
+                    >
+                      <option value="Facile">Facile</option>
+                      <option value="Moyenne">Moyenne</option>
+                      <option value="Difficile">Difficile</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="editor-table-desc" className="block text-xs font-medium text-slate-300">
+                    Description
+                  </label>
+                  <textarea
+                    id="editor-table-desc"
+                    rows={2}
+                    value={draftDesc}
+                    onChange={(e) =>
+                      onChangeDraft({
+                        name: draftName,
+                        description: e.target.value,
+                        difficulty: draftDifficulty,
+                        tableData: normalizedData,
+                      })
+                    }
+                    maxLength={300}
+                    className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-slate-800">
+                  <div>
+                    <label htmlFor="editor-theme" className="block text-xs font-medium text-slate-300">
+                      Thème visuel
+                    </label>
+                    <select
+                      id="editor-theme"
+                      value={normalizedData.theme.id}
+                      onChange={(e) => {
+                        const nextTheme =
+                          TABLE_THEMES.find((t) => t.id === e.target.value) ?? TABLE_THEMES[0];
+                        updateTableData((prev) => ({ ...prev, theme: nextTheme }));
+                      }}
+                      className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
+                    >
+                      {TABLE_THEMES.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="editor-gravity" className="block text-xs font-medium text-slate-300">
+                      Gravité (<span className="font-mono-num">{normalizedData.physics.gravity}</span>)
+                    </label>
+                    <input
+                      id="editor-gravity"
+                      type="range"
+                      min={450}
+                      max={880}
+                      step={10}
+                      value={normalizedData.physics.gravity}
+                      onChange={(e) =>
+                        updateTableData((prev) => ({
+                          ...prev,
+                          physics: { ...prev.physics, gravity: Number(e.target.value) },
+                        }))
+                      }
+                      className="mt-3 w-full accent-amber-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="editor-elasticity" className="block text-xs font-medium text-slate-300">
+                      Rebond (
+                      <span className="font-mono-num">{normalizedData.physics.elasticity.toFixed(2)}</span>)
+                    </label>
+                    <input
+                      id="editor-elasticity"
+                      type="range"
+                      min={0.55}
+                      max={0.9}
+                      step={0.01}
+                      value={normalizedData.physics.elasticity}
+                      onChange={(e) =>
+                        updateTableData((prev) => ({
+                          ...prev,
+                          physics: { ...prev.physics, elasticity: Number(e.target.value) },
+                        }))
+                      }
+                      className="mt-3 w-full accent-amber-500"
+                    />
+                  </div>
+                </div>
+
+                {/* Réglages du bas de plateau (Écartement des batteurs & Outlanes) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-800 text-xs">
+                  <div>
+                    <label htmlFor="editor-flipper-gap" className="block font-medium text-slate-300">
+                      Écartement des batteurs (Drain central)
+                    </label>
+                    <select
+                      id="editor-flipper-gap"
+                      value={flipperPreset}
+                      onChange={(e) => {
+                        const mode = e.target.value as 'serre' | 'standard' | 'pro';
+                        const preset =
+                          mode === 'serre'
+                            ? { leftX: 149, rightX: 295, y: 696, length: 55 }
+                            : mode === 'pro'
+                              ? { leftX: 139, rightX: 305, y: 696, length: 53 }
+                              : { leftX: 143, rightX: 301, y: 696, length: 54 };
+                        updateTableData((prev) => ({ ...prev, flippers: preset }));
+                      }}
+                      className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
+                    >
+                      <option value="serre">Serré (Facile · 36 px libres)</option>
+                      <option value="standard">Standard Arcade (47 px libres)</option>
+                      <option value="pro">Pro Tournoi (57 px libres)</option>
+                    </select>
+                  </div>
+
+                  <div className="flex flex-col justify-between gap-2">
+                    <label className="inline-flex items-center gap-2 cursor-pointer text-slate-200">
+                      <input
+                        type="checkbox"
+                        checked={outlanesEnabled}
+                        onChange={(e) =>
+                          updateTableData((prev) => ({
+                            ...prev,
+                            outlaneConfig: {
+                              enabled: e.target.checked,
+                              leftKickbackDefault: prev.outlaneConfig?.leftKickbackDefault ?? false,
+                            },
+                          }))
+                        }
+                        className="accent-amber-500"
+                      />
+                      <span>Couloirs latéraux Inlane / Outlane actifs</span>
+                    </label>
+
+                    <label className="inline-flex items-center gap-2 cursor-pointer text-slate-300">
+                      <input
+                        type="checkbox"
+                        disabled={!outlanesEnabled}
+                        checked={normalizedData.outlaneConfig?.leftKickbackDefault ?? false}
+                        onChange={(e) =>
+                          updateTableData((prev) => ({
+                            ...prev,
+                            outlaneConfig: {
+                              enabled: prev.outlaneConfig?.enabled ?? true,
+                              leftKickbackDefault: e.target.checked,
+                            },
+                          }))
+                        }
+                        className="accent-amber-500"
+                      />
+                      <span>Kickback gauche allumé au départ</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {rightTab === 'rules' && (
+            <div className="space-y-5">
+              {/* Paramètre Sauve-Bille */}
+              <div className="rounded-xl border border-slate-800 bg-[#131823] p-5 space-y-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-white">Sauve-Bille au lancement</span>
+                  <span className="font-mono-num text-emerald-300">{rules.ballSaverSeconds} s</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={15}
+                  step={1}
+                  value={rules.ballSaverSeconds}
+                  onChange={(e) => {
+                    const sec = Number(e.target.value);
+                    updateTableData((prev) => ({
+                      ...prev,
+                      rules: { ...prev.rules!, ballSaverSeconds: sec },
+                    }));
+                  }}
+                  className="w-full accent-emerald-400"
+                />
+              </div>
+
+              {/* Activation du Multibille */}
+              <div
+                data-testid="multiball-rule-builder"
+                className="rounded-xl border border-amber-500/35 bg-[#131823] p-5 space-y-4"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-amber-400" />
+                    <h2 className="text-base font-bold text-white">Activation du Multibille</h2>
+                  </div>
+
+                  <select
+                    value={rules.multiball.ballCount}
+                    onChange={(e) => {
+                      const cnt = Number(e.target.value) as 2 | 3;
+                      updateTableData((prev) => ({
+                        ...prev,
+                        rules: {
+                          ...prev.rules!,
+                          multiball: { ...prev.rules!.multiball, ballCount: cnt },
+                        },
+                      }));
+                    }}
+                    className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white"
+                  >
+                    <option value={2}>2 billes</option>
+                    <option value={3}>3 billes</option>
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <label className="block text-slate-300">Condition de déclenchement</label>
+                    <select
+                      value={rules.multiball.triggerMode}
+                      onChange={(e) => {
+                        const mode = e.target.value as 'combo_elements' | 'sequence_complete';
+                        updateTableData((prev) => ({
+                          ...prev,
+                          rules: {
+                            ...prev.rules!,
+                            multiball: {
+                              ...prev.rules!.multiball,
+                              triggerMode: mode,
+                              sequenceId:
+                                prev.rules!.multiball.sequenceId ?? prev.rules!.sequences[0]?.id,
+                            },
+                          },
+                        }));
+                      }}
+                      className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                    >
+                      <option value="combo_elements">Combinaison d’éléments précis</option>
+                      <option value="sequence_complete">En terminant une Séquence</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-300">Points du Jackpot Multibille</label>
+                    <input
+                      type="number"
+                      min={100000}
+                      step={500000}
+                      value={rules.multiball.jackpotPoints}
+                      onChange={(e) => {
+                        const val = Math.max(100000, Number(e.target.value) || 100000);
+                        updateTableData((prev) => ({
+                          ...prev,
+                          rules: {
+                            ...prev.rules!,
+                            multiball: {
+                              ...prev.rules!.multiball,
+                              jackpotPoints: val,
+                              superJackpotPoints: Math.round(val * 2.5),
+                            },
+                          },
+                        }));
+                      }}
+                      className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono-num"
+                    />
+                  </div>
+                </div>
+
+                {rules.multiball.triggerMode === 'sequence_complete' ? (
+                  <div className="text-xs">
+                    <label className="block text-slate-300">Séquence déclenchant le Multibille</label>
+                    <select
+                      value={rules.multiball.sequenceId ?? ''}
+                      onChange={(e) => {
+                        const seqId = e.target.value;
+                        updateTableData((prev) => ({
+                          ...prev,
+                          rules: {
+                            ...prev.rules!,
+                            multiball: { ...prev.rules!.multiball, sequenceId: seqId },
+                          },
+                        }));
+                      }}
+                      className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                    >
+                      {rules.sequences.map((seq) => (
+                        <option key={seq.id} value={seq.id}>
+                          {seq.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <div className="space-y-3 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-300 font-medium">
+                        Éléments à toucher ({rules.multiball.elementIds.length})
+                      </span>
+                      <label className="inline-flex items-center gap-2 cursor-pointer text-amber-200">
+                        <input
+                          type="checkbox"
+                          checked={rules.multiball.ordered}
+                          onChange={(e) => {
+                            const ord = e.target.checked;
+                            updateTableData((prev) => ({
+                              ...prev,
+                              rules: {
+                                ...prev.rules!,
+                                multiball: { ...prev.rules!.multiball, ordered: ord },
+                              },
+                            }));
+                          }}
+                          className="accent-amber-500"
+                        />
+                        <span>Dans l’ordre exact</span>
+                      </label>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {rules.multiball.elementIds.map((elId, idx) => (
+                        <span
+                          key={`${elId}-${idx}`}
+                          className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-950/50 px-2 py-1 text-amber-200"
+                        >
+                          <span>
+                            {rules.multiball.ordered ? `${idx + 1}. ` : ''}
+                            {ruleOptionById.get(elId) ?? elId}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label="Retirer étape"
+                            onClick={() =>
+                              updateTableData((prev) => ({
+                                ...prev,
+                                rules: {
+                                  ...prev.rules!,
+                                  multiball: {
+                                    ...prev.rules!.multiball,
+                                    elementIds: prev.rules!.multiball.elementIds.filter(
+                                      (_, i) => i !== idx,
+                                    ),
+                                  },
+                                },
+                              }))
+                            }
+                            className="text-amber-300 hover:text-white"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+
+                    <div>
+                      <label className="block text-slate-400 mb-1.5">
+                        Ajouter un élément du plateau à la combinaison :
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {ruleOptions.map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              updateTableData((prev) => ({
+                                ...prev,
+                                rules: {
+                                  ...prev.rules!,
+                                  multiball: {
+                                    ...prev.rules!.multiball,
+                                    elementIds: [...prev.rules!.multiball.elementIds, opt.id],
+                                  },
+                                },
+                              }))
+                            }
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-700 bg-slate-900 text-slate-200 hover:border-amber-400 hover:text-amber-200 transition-colors"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>{opt.displayName}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Cibles Jackpot pendant le Multibille */}
+                <div className="pt-3 border-t border-slate-800 space-y-2 text-xs">
+                  <span className="block text-slate-300 font-medium">
+                    Éléments qui donnent un Jackpot pendant le Multibille :
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {ruleOptions.map((opt) => {
+                      const active = rules.multiball.jackpotElementIds.includes(opt.id);
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            updateTableData((prev) => {
+                              const current = prev.rules!.multiball.jackpotElementIds;
+                              const next = current.includes(opt.id)
+                                ? current.filter((x) => x !== opt.id)
+                                : [...current, opt.id];
+                              return {
+                                ...prev,
+                                rules: {
+                                  ...prev.rules!,
+                                  multiball: {
+                                    ...prev.rules!.multiball,
+                                    jackpotElementIds: next,
+                                  },
+                                },
+                              };
+                            })
+                          }
+                          className={`px-2 py-1 rounded border text-[11px] transition-colors ${
+                            active
+                              ? 'border-amber-400 bg-amber-500/20 text-amber-200 font-semibold'
+                              : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {opt.displayName}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Séquences / Missions & Pouvoirs personnalisés */}
+              <div className="rounded-xl border border-slate-800 bg-[#131823] p-5 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-base font-bold text-white">Séquences &amp; Pouvoirs</h2>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const newSeq: PinballSequenceRule = {
+                        id: uid('seq'),
+                        name: `Pouvoir ${rules.sequences.length + 1}`,
+                        elementIds: ruleOptions.slice(0, 2).map((o) => o.id),
+                        ordered: false,
+                        rewardType: 'bumper_surge',
+                        bonusPoints: 2_500_000,
+                        multiplierGain: 1,
+                      };
+                      updateTableData((prev) => ({
+                        ...prev,
+                        rules: {
+                          ...prev.rules!,
+                          sequences: [...prev.rules!.sequences, newSeq],
+                        },
+                      }));
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-sky-500/50 bg-sky-950/50 text-xs font-medium text-sky-200 hover:bg-sky-900/50 transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Ajouter une séquence</span>
+                  </button>
+                </div>
+
+                {rules.sequences.length === 0 && (
+                  <p className="text-xs text-slate-400">
+                    Aucune séquence définie. Ajoutez-en une pour activer un pouvoir (Bumpers 3x, Double Score, Kickback ou Multibille).
+                  </p>
+                )}
+
+                <div className="space-y-4">
+                  {rules.sequences.map((seq, seqIdx) => (
+                    <div
+                      key={seq.id}
+                      className="rounded-lg border border-slate-800 bg-slate-900/60 p-4 space-y-3 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <input
+                          type="text"
+                          value={seq.name}
+                          maxLength={35}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            updateTableData((prev) => ({
+                              ...prev,
+                              rules: {
+                                ...prev.rules!,
+                                sequences: prev.rules!.sequences.map((item) =>
+                                  item.id === seq.id ? { ...item, name: val } : item,
+                                ),
+                              },
+                            }));
+                          }}
+                          className="flex-1 rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-semibold text-white"
+                        />
+                        <button
+                          type="button"
+                          aria-label={`Supprimer ${seq.name}`}
+                          onClick={() =>
+                            updateTableData((prev) => ({
+                              ...prev,
+                              rules: {
+                                ...prev.rules!,
+                                sequences: prev.rules!.sequences.filter((_, i) => i !== seqIdx),
+                              },
+                            }))
+                          }
+                          className="p-1.5 rounded border border-rose-500/40 text-rose-300 hover:bg-rose-950/60"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-slate-400">Pouvoir / Récompense</label>
+                          <select
+                            value={seq.rewardType}
+                            onChange={(e) => {
+                              const rt = e.target.value as SequenceRewardType;
+                              updateTableData((prev) => ({
+                                ...prev,
+                                rules: {
+                                  ...prev.rules!,
+                                  sequences: prev.rules!.sequences.map((item) =>
+                                    item.id === seq.id ? { ...item, rewardType: rt } : item,
+                                  ),
+                                },
+                              }));
+                            }}
+                            className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-white"
+                          >
+                            <option value="bumper_surge">Supercharge Bumpers 3x (15s)</option>
+                            <option value="double_scoring">Frénésie Double Score (15s)</option>
+                            <option value="kickback">Allumer Kickback Outlane</option>
+                            <option value="ball_saver">Sauve-Bille prolongé (+10s)</option>
+                            <option value="points_multiplier">Points + Multiplicateur</option>
+                            <option value="multiball">Déclencher Multibille</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-slate-400">Points bonus</label>
+                          <input
+                            type="number"
+                            min={100000}
+                            step={250000}
+                            value={seq.bonusPoints}
+                            onChange={(e) => {
+                              const pts = Math.max(100000, Number(e.target.value) || 100000);
+                              updateTableData((prev) => ({
+                                ...prev,
+                                rules: {
+                                  ...prev.rules!,
+                                  sequences: prev.rules!.sequences.map((item) =>
+                                    item.id === seq.id ? { ...item, bonusPoints: pts } : item,
+                                  ),
+                                },
+                              }));
+                            }}
+                            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-white font-mono-num"
+                          />
+                        </div>
+
+                        <div className="flex items-end pb-1">
+                          <label className="inline-flex items-center gap-2 cursor-pointer text-sky-200">
+                            <input
+                              type="checkbox"
+                              checked={seq.ordered}
+                              onChange={(e) => {
+                                const ord = e.target.checked;
+                                updateTableData((prev) => ({
+                                  ...prev,
+                                  rules: {
+                                    ...prev.rules!,
+                                    sequences: prev.rules!.sequences.map((item) =>
+                                      item.id === seq.id ? { ...item, ordered: ord } : item,
+                                    ),
+                                  },
+                                }));
+                              }}
+                              className="accent-sky-400"
+                            />
+                            <span>Dans l’ordre exact</span>
+                          </label>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {seq.elementIds.map((elId, stepIdx) => (
+                          <span
+                            key={`${elId}-${stepIdx}`}
+                            className="inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-950/50 px-2 py-1 text-sky-200"
+                          >
+                            <span>
+                              {seq.ordered ? `${stepIdx + 1}. ` : ''}
+                              {ruleOptionById.get(elId) ?? elId}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateTableData((prev) => ({
+                                  ...prev,
+                                  rules: {
+                                    ...prev.rules!,
+                                    sequences: prev.rules!.sequences.map((item) =>
+                                      item.id === seq.id
+                                        ? {
+                                            ...item,
+                                            elementIds: item.elementIds.filter(
+                                              (_, i) => i !== stepIdx,
+                                            ),
+                                          }
+                                        : item,
+                                    ),
+                                  },
+                                }))
+                              }
+                              className="text-sky-300 hover:text-white"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+
+                      <div className="flex flex-wrap gap-1">
+                        {ruleOptions.map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              updateTableData((prev) => ({
+                                ...prev,
+                                rules: {
+                                  ...prev.rules!,
+                                  sequences: prev.rules!.sequences.map((item) =>
+                                    item.id === seq.id
+                                      ? { ...item, elementIds: [...item.elementIds, opt.id] }
+                                      : item,
+                                  ),
+                                },
+                              }))
+                            }
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-700 bg-slate-950 text-slate-300 hover:border-sky-400 hover:text-sky-200"
+                          >
+                            <Plus className="w-2.5 h-2.5" />
+                            <span>{opt.displayName}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
