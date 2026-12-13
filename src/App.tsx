@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { onAuthStateChanged } from 'firebase/auth';
 import { AccountModal } from './components/AccountModal';
 import { AdminPanel } from './components/AdminPanel';
 import { LeaderboardsView } from './components/LeaderboardsView';
 import { PinballPlayScreen } from './components/PinballPlayScreen';
 import { TableCatalog } from './components/TableCatalog';
 import { TableEditor } from './components/TableEditor';
-import { auth, authFetch, logOut, signInWithGoogle } from './lib/firebase';
+import { authFetch, logOut, signInWithGoogle, supabase } from './lib/supabase';
 import {
   computeTableSignature,
   createDefaultBaseTableData,
@@ -32,7 +31,6 @@ export default function App() {
   const [returnToEditorOnExit, setReturnToEditorOnExit] = useState(false);
   const [leaderboardTableId, setLeaderboardTableId] = useState<number | null>(null);
 
-  // Brouillon persistant de l'éditeur (conservé pendant les tests)
   const [draftName, setDraftName] = useState('Ma Table Custom');
   const [draftDesc, setDraftDesc] = useState(
     'Table créée dans l’éditeur avec bumpers centraux et couloirs multiplicateurs.',
@@ -66,7 +64,10 @@ export default function App() {
   }, []);
 
   const syncProfile = useCallback(async () => {
-    if (!auth.currentUser) {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (!session?.user) {
       setProfile(null);
       return;
     }
@@ -89,17 +90,19 @@ export default function App() {
   }, [fetchTables]);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (user) => {
-      if (user) {
+    syncProfile();
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) {
         syncProfile();
       } else {
         setProfile(null);
       }
     });
-    return () => unsub();
+    return () => subscription.unsubscribe();
   }, [syncProfile]);
 
-  // Support ?autostart=1 pour ouvrir directement la table vedette en jeu
   useEffect(() => {
     if (autostartHandled || tables.length === 0) return;
     const params = new URLSearchParams(window.location.search);
@@ -119,8 +122,8 @@ export default function App() {
     setAuthLoading(true);
     setAuthError(null);
     try {
-      await signInWithGoogle();
-      await syncProfile();
+      const { error } = await signInWithGoogle();
+      if (error) throw error;
     } catch (err) {
       setAuthError(
         err instanceof Error ? err.message : 'Connexion annulée ou impossible.',
@@ -201,7 +204,6 @@ export default function App() {
     setCatalogNotice('Table supprimée du catalogue.');
   };
 
-  // En mode Jeu actif, on affiche uniquement le Game Shell dédié sans barre de navigation web
   if (view === 'play' && playSession) {
     const isAuto =
       new URLSearchParams(window.location.search).get('autostart') === '1' &&
@@ -249,7 +251,6 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#0E1219] text-slate-100 flex flex-col">
-      {/* Top Bar Contract : 3 zones (Titre — Liens de navigation — Action Compte/Crédits) */}
       <header className="border-b border-slate-800/90 bg-[#0E1219]">
         <div className="mx-auto max-w-6xl px-4 sm:px-6 py-3.5 sm:py-4 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 sm:gap-8">
           <button
@@ -417,4 +418,5 @@ export default function App() {
       />
     </div>
   );
+}
 }
