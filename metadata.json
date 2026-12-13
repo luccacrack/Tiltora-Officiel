@@ -1,0 +1,6 @@
+{
+  "name": "Flipper Club",
+  "description": "Jeu de flipper multijoueur asynchrone avec éditeur de tables, classements, crédits horaires et panneau d'administration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
