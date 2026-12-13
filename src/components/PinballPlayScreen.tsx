@@ -39,7 +39,7 @@ import {
 } from '../game/physics';
 import { renderPinballFrame } from '../game/renderer';
 import { pinballSound } from '../game/sound';
-import { authFetch } from '../lib/Supabase';
+import { authFetch } from '../lib/supabase';
 import type { PlayerProfile, RunFinishResponse } from '../types/app';
 
 interface PinballPlayScreenProps {
