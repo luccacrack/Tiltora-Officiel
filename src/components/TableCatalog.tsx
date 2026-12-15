@@ -33,7 +33,7 @@ function MiniPlayfieldPreview({ table }: { table: PinballTableRecord }) {
   return (
     <svg
       viewBox={`0 0 ${PLAYFIELD_WIDTH} ${PLAYFIELD_HEIGHT}`}
-      className="w-24 h-36 shrink-0 rounded-lg border border-slate-800"
+      className="w-16 h-26 sm:w-24 sm:h-36 shrink-0 rounded-lg border border-slate-800"
       style={{ backgroundColor: data.theme.surfaceColor }}
       aria-hidden="true"
     >
@@ -247,12 +247,12 @@ export function TableCatalog({
   return (
     <div className="space-y-10">
       {/* Bannière d'ouverture concise */}
-      <section className="grid grid-cols-1 lg:grid-cols-[1fr_auto] gap-8 items-center rounded-xl border border-slate-800 bg-[#131823] p-8">
+      <section className="grid grid-cols-1 lg:grid-cols-[1fr_auto] gap-5 sm:gap-8 items-center rounded-xl border border-slate-800 bg-[#131823] p-5 sm:p-8">
         <div className="max-w-2xl">
           <p className="text-xs font-semibold uppercase tracking-wider text-amber-400">
             Tournoi asynchrone &amp; Atelier créatif
           </p>
-          <h1 className="mt-2 text-3xl lg:text-4xl font-bold text-white tracking-tight">
+          <h1 className="mt-2 text-2xl sm:text-3xl lg:text-4xl font-bold text-white tracking-tight">
             Choisissez votre flipper, décrochez le palier +3 crédits.
           </h1>
           <p className="mt-3 text-sm text-slate-300 leading-relaxed">
@@ -376,7 +376,7 @@ export function TableCatalog({
               return (
                 <article
                   key={table.id}
-                  className="flex gap-5 rounded-xl border border-slate-800 bg-[#131823] p-6 hover:border-slate-700 transition-colors"
+                  className="flex gap-3.5 sm:gap-5 rounded-xl border border-slate-800 bg-[#131823] p-4 sm:p-6 hover:border-slate-700 transition-colors"
                 >
                   <MiniPlayfieldPreview table={table} />
 
