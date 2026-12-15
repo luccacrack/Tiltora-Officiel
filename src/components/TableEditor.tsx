@@ -198,7 +198,7 @@ export function TableEditor({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [deleteSelected, selectedId]);
 
-  const toPlayfieldCoords = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  const toPlayfieldCoords = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current!;
     const rect = canvas.getBoundingClientRect();
     const x = Math.round(((e.clientX - rect.left) / rect.width) * PLAYFIELD_WIDTH);
@@ -277,7 +277,8 @@ export function TableEditor({
     return null;
   };
 
-  const handleCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
     const { x, y } = toPlayfieldCoords(e);
     setError(null);
     setSuccessMsg(null);
@@ -286,6 +287,11 @@ export function TableEditor({
     if (tool === 'select') {
       const handleHit = findHandleAt(x, y);
       if (handleHit) {
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore if unsupported
+        }
         setDragSession(handleHit);
         dragPrevRef.current = { x, y };
         return;
@@ -294,6 +300,11 @@ export function TableEditor({
       const hit = findElementAt(x, y);
       setSelectedId(hit);
       if (hit) {
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore if unsupported
+        }
         setDragSession({ id: hit, kind: 'element' });
         dragPrevRef.current = { x, y };
       }
@@ -517,7 +528,7 @@ export function TableEditor({
     }
   };
 
-  const handleCanvasMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!dragSession || !dragPrevRef.current) return;
     const { x, y } = toPlayfieldCoords(e);
     const dx = x - dragPrevRef.current.x;
@@ -608,7 +619,14 @@ export function TableEditor({
     }));
   };
 
-  const handleCanvasMouseUp = () => {
+  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore if unsupported
+    }
     setDragSession(null);
     dragPrevRef.current = null;
   };
@@ -961,11 +979,11 @@ export function TableEditor({
               width={PLAYFIELD_WIDTH}
               height={PLAYFIELD_HEIGHT}
               data-testid="editor-canvas"
-              onMouseDown={handleCanvasMouseDown}
-              onMouseMove={handleCanvasMouseMove}
-              onMouseUp={handleCanvasMouseUp}
-              onMouseLeave={handleCanvasMouseUp}
-              className="max-h-[calc(100vh-250px)] w-auto max-w-full mx-auto block rounded-lg cursor-crosshair aspect-[480/780]"
+              onPointerDown={handleCanvasPointerDown}
+              onPointerMove={handleCanvasPointerMove}
+              onPointerUp={handleCanvasPointerUp}
+              onPointerCancel={handleCanvasPointerUp}
+              className="max-h-[calc(100vh-250px)] w-auto max-w-full mx-auto block rounded-lg cursor-crosshair aspect-[480/780] touch-none"
             />
           </div>
         </div>
