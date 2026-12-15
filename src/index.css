@@ -11,6 +11,11 @@
     font-family: var(--font-sans);
     background-color: #0e1219;
     color: #f1f5f9;
+    overflow-x: hidden;
+  }
+
+  button {
+    touch-action: manipulation;
   }
 
   h1, h2, h3, .font-display {

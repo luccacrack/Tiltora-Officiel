@@ -6,7 +6,7 @@ import {
   formatCountdownMs,
   formatScore,
 } from '../shared/credits';
-import { authFetch } from '../lib/supabase';
+import { authFetch, isSupabaseConfigured } from '../lib/supabase';
 import type { PlayerProfile } from '../types/app';
 
 interface AccountModalProps {
@@ -15,7 +15,8 @@ interface AccountModalProps {
   authLoading: boolean;
   authError: string | null;
   onClose: () => void;
-  onSignIn: () => void;
+  onSignIn: (email: string, password: string) => Promise<void>;
+  onSignUp: (email: string, password: string) => Promise<{ needsEmailConfirmation: boolean }>;
   onSignOut: () => void;
   onProfileRefreshed: (profile: PlayerProfile) => void;
 }
@@ -27,9 +28,15 @@ export function AccountModal({
   authError,
   onClose,
   onSignIn,
+  onSignUp,
   onSignOut,
   onProfileRefreshed,
 }: AccountModalProps) {
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+  const [emailInput, setEmailInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+
   const [pseudoInput, setPseudoInput] = useState(profile?.pseudo ?? '');
   const [savingPseudo, setSavingPseudo] = useState(false);
   const [pseudoMessage, setPseudoMessage] = useState<string | null>(null);
@@ -52,6 +59,22 @@ export function AccountModal({
   }, [open, profile]);
 
   if (!open) return null;
+
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthNotice(null);
+    if (authMode === 'login') {
+      await onSignIn(emailInput, passwordInput);
+    } else {
+      const result = await onSignUp(emailInput, passwordInput);
+      if (result.needsEmailConfirmation) {
+        setAuthNotice(
+          'Compte créé ! Vérifie ta boîte mail pour confirmer ton adresse, puis connecte-toi.',
+        );
+        setAuthMode('login');
+      }
+    }
+  };
 
   const handleSavePseudo = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,7 +109,7 @@ export function AccountModal({
       <div className="w-full max-w-md rounded-xl border border-slate-800 bg-[#131823] p-6 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 pb-4">
           <h2 id="account-modal-title" className="text-lg font-bold text-white">
-            {profile ? 'Compte Joueur & Crédits' : 'Connexion au Club'}
+            {profile ? 'Compte Joueur & Crédits' : 'Connexion au Club (Supabase)'}
           </h2>
           <button
             type="button"
@@ -101,9 +124,48 @@ export function AccountModal({
         {!profile ? (
           <div className="mt-5 space-y-4">
             <p className="text-sm text-slate-300 leading-relaxed">
-              Connectez-vous pour obtenir votre pseudo unique, enregistrer vos records dans les
-              classements, publier vos tables et recevoir +{CREDITS_PER_HOUR} crédits par heure.
+              Connecte-toi avec ton compte Supabase pour obtenir ton pseudo unique, enregistrer tes
+              records, publier tes tables et recevoir +{CREDITS_PER_HOUR} crédits par heure.
             </p>
+
+            {!isSupabaseConfigured && (
+              <p className="rounded-lg border border-amber-500/40 bg-amber-950/50 p-3 text-xs text-amber-200 leading-relaxed">
+                Configuration requise : ajoute <strong>VITE_SUPABASE_URL</strong> et{' '}
+                <strong>VITE_SUPABASE_ANON_KEY</strong> dans tes variables Netlify (ou{' '}
+                <code>.env</code>).
+              </p>
+            )}
+
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-800 bg-slate-900/70 p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('login');
+                  setAuthNotice(null);
+                }}
+                className={`py-2 rounded-md text-xs font-semibold transition-colors ${
+                  authMode === 'login'
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Se connecter
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('signup');
+                  setAuthNotice(null);
+                }}
+                className={`py-2 rounded-md text-xs font-semibold transition-colors ${
+                  authMode === 'signup'
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Créer un compte
+              </button>
+            </div>
 
             {authError && (
               <p className="rounded-lg border border-rose-500/40 bg-rose-950/60 p-3 text-xs text-rose-200">
@@ -111,14 +173,56 @@ export function AccountModal({
               </p>
             )}
 
-            <button
-              type="button"
-              disabled={authLoading}
-              onClick={onSignIn}
-              className="w-full py-3 px-4 rounded-lg bg-amber-500 text-slate-950 font-semibold text-sm hover:bg-amber-400 transition-colors disabled:opacity-50"
-            >
-              {authLoading ? 'Connexion en cours...' : 'Continuer avec Google'}
-            </button>
+            {authNotice && (
+              <p className="rounded-lg border border-emerald-500/40 bg-emerald-950/50 p-3 text-xs text-emerald-200">
+                {authNotice}
+              </p>
+            )}
+
+            <form onSubmit={handleAuthSubmit} className="space-y-3">
+              <div>
+                <label htmlFor="auth-email" className="block text-xs font-medium text-slate-300">
+                  Adresse email
+                </label>
+                <input
+                  id="auth-email"
+                  type="email"
+                  required
+                  value={emailInput}
+                  onChange={(e) => setEmailInput(e.target.value)}
+                  placeholder="joueur@exemple.com"
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="auth-password" className="block text-xs font-medium text-slate-300">
+                  Mot de passe
+                </label>
+                <input
+                  id="auth-password"
+                  type="password"
+                  required
+                  minLength={6}
+                  value={passwordInput}
+                  onChange={(e) => setPasswordInput(e.target.value)}
+                  placeholder="6 caractères minimum"
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={authLoading || !isSupabaseConfigured}
+                className="w-full py-2.5 px-4 rounded-lg bg-amber-500 text-slate-950 font-semibold text-sm hover:bg-amber-400 transition-colors disabled:opacity-50"
+              >
+                {authLoading
+                  ? 'Chargement...'
+                  : authMode === 'login'
+                    ? 'Connexion'
+                    : 'Créer mon compte'}
+              </button>
+            </form>
           </div>
         ) : (
           <div className="mt-5 space-y-6">

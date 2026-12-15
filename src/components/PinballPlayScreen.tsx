@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   ArrowLeft,
   CheckCircle2,
   Coins,
@@ -14,6 +15,7 @@ import {
   Trophy,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import {
   canTableGrantBonus,
@@ -39,8 +41,17 @@ import {
 } from '../game/physics';
 import { renderPinballFrame } from '../game/renderer';
 import { pinballSound } from '../game/sound';
+import {
+  createMotionNudgeTracker,
+  evaluateMotionNudge,
+  type NudgeDirection,
+} from '../game/motionNudge';
 import { authFetch } from '../lib/supabase';
 import type { PlayerProfile, RunFinishResponse } from '../types/app';
+
+type DeviceMotionPermissionCtor = typeof DeviceMotionEvent & {
+  requestPermission?: () => Promise<'granted' | 'denied'>;
+};
 
 interface PinballPlayScreenProps {
   table: PinballTableRecord;
@@ -149,6 +160,21 @@ export function PinballPlayScreen({
   const [submittingScore, setSubmittingScore] = useState(false);
   const [finishResult, setFinishResult] = useState<RunFinishResponse | null>(null);
   const [finishError, setFinishError] = useState<string | null>(null);
+  const [mobileMissionsOpen, setMobileMissionsOpen] = useState(false);
+
+  const motionSupported = typeof window !== 'undefined' && 'DeviceMotionEvent' in window;
+  const requiresMotionPermission =
+    motionSupported &&
+    typeof (DeviceMotionEvent as unknown as DeviceMotionPermissionCtor).requestPermission ===
+      'function';
+  const [gyroEnabled, setGyroEnabled] = useState(
+    () => motionSupported && !requiresMotionPermission,
+  );
+  const [gyroError, setGyroError] = useState<string | null>(null);
+  const [motionPulse, setMotionPulse] = useState<NudgeDirection>(0);
+  const motionTrackerRef = useRef(createMotionNudgeTracker());
+  const motionPulseTimerRef = useRef<number | null>(null);
+  const activePointersRef = useRef<Map<number, 'left' | 'right' | 'plunger'>>(new Map());
 
   const onTestCompletedRef = useRef(onTestCompleted);
   onTestCompletedRef.current = onTestCompleted;
@@ -161,7 +187,22 @@ export function PinballPlayScreen({
     document.body.dataset['state'] = next;
   }, []);
 
+  const syncPointersToInput = useCallback(() => {
+    let left = false;
+    let right = false;
+    let plunger = false;
+    for (const action of activePointersRef.current.values()) {
+      if (action === 'left') left = true;
+      else if (action === 'right') right = true;
+      else if (action === 'plunger') plunger = true;
+    }
+    inputRef.current.leftFlipper = left;
+    inputRef.current.rightFlipper = right;
+    inputRef.current.plungerHeld = plunger;
+  }, []);
+
   const resetInputs = useCallback(() => {
+    activePointersRef.current.clear();
     inputRef.current.leftFlipper = false;
     inputRef.current.rightFlipper = false;
     inputRef.current.plungerHeld = false;
@@ -262,6 +303,8 @@ export function PinballPlayScreen({
       setHudBallSaver(false);
       setHudTilted(false);
       setHudBonusClaimed(false);
+      setMobileMissionsOpen(false);
+      motionTrackerRef.current = createMotionNudgeTracker();
       resetInputs();
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
@@ -489,6 +532,124 @@ export function PinballPlayScreen({
     };
   }, [isTestMode, launchSimulation, profile, resetInputs, updateBodyState]);
 
+  // Capteur gyroscopique / accéléromètre mobile pour secouer à gauche ou à droite
+  useEffect(() => {
+    if (!gyroEnabled || !motionSupported || screenState !== 'playing') {
+      return;
+    }
+
+    const onDeviceMotion = (event: DeviceMotionEvent) => {
+      const dir = evaluateMotionNudge(motionTrackerRef.current, {
+        ax: event.acceleration?.x ?? null,
+        axWithGravity: event.accelerationIncludingGravity?.x ?? null,
+        rotGammaDegPerSec: event.rotationRate?.gamma ?? null,
+        nowMs: performance.now(),
+      });
+
+      if (dir !== 0) {
+        inputRef.current.nudgeDir = dir;
+        setMotionPulse(dir);
+        if (motionPulseTimerRef.current !== null) {
+          window.clearTimeout(motionPulseTimerRef.current);
+        }
+        motionPulseTimerRef.current = window.setTimeout(() => {
+          setMotionPulse(0);
+        }, 380);
+
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          navigator.vibrate(25);
+        }
+      }
+    };
+
+    window.addEventListener('devicemotion', onDeviceMotion);
+    return () => {
+      window.removeEventListener('devicemotion', onDeviceMotion);
+      if (motionPulseTimerRef.current !== null) {
+        window.clearTimeout(motionPulseTimerRef.current);
+        motionPulseTimerRef.current = null;
+      }
+    };
+  }, [gyroEnabled, motionSupported, screenState]);
+
+  const handleToggleGyro = async () => {
+    setGyroError(null);
+    if (!motionSupported) {
+      setGyroError('Capteur de mouvement non disponible sur cet appareil.');
+      return;
+    }
+    if (gyroEnabled) {
+      setGyroEnabled(false);
+      return;
+    }
+    const ctor = DeviceMotionEvent as unknown as DeviceMotionPermissionCtor;
+    if (typeof ctor.requestPermission === 'function') {
+      try {
+        const perm = await ctor.requestPermission();
+        if (perm !== 'granted') {
+          setGyroError('Autorisation du capteur refusée par le navigateur.');
+          setGyroEnabled(false);
+          return;
+        }
+      } catch {
+        setGyroError('Impossible d’activer le capteur gyroscopique.');
+        setGyroEnabled(false);
+        return;
+      }
+    }
+    motionTrackerRef.current = createMotionNudgeTracker();
+    setGyroEnabled(true);
+  };
+
+  const bindTouchControl = (action: 'left' | 'right' | 'plunger') => ({
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unsupported
+      }
+      activePointersRef.current.set(e.pointerId, action);
+      syncPointersToInput();
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      activePointersRef.current.delete(e.pointerId);
+      syncPointersToInput();
+    },
+    onPointerCancel: (e: React.PointerEvent<HTMLButtonElement>) => {
+      activePointersRef.current.delete(e.pointerId);
+      syncPointersToInput();
+    },
+    onLostPointerCapture: (e: React.PointerEvent<HTMLButtonElement>) => {
+      activePointersRef.current.delete(e.pointerId);
+      syncPointersToInput();
+    },
+  });
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType !== 'touch' || screenStateRef.current !== 'playing') return;
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const normX = (e.clientX - rect.left) / (rect.width || 1);
+    const normY = (e.clientY - rect.top) / (rect.height || 1);
+    const action: 'left' | 'right' | 'plunger' =
+      normX > 0.84 && normY > 0.56 ? 'plunger' : normX < 0.5 ? 'left' : 'right';
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture is unsupported
+    }
+    activePointersRef.current.set(e.pointerId, action);
+    syncPointersToInput();
+  };
+
+  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!activePointersRef.current.has(e.pointerId)) return;
+    activePointersRef.current.delete(e.pointerId);
+    syncPointersToInput();
+  };
+
   const toggleMute = () => {
     setMuted((prev) => {
       const next = !prev;
@@ -521,23 +682,158 @@ export function PinballPlayScreen({
   const jackpotTargetIds = Array.from(getActiveGoalHighlights(simRef.current).jackpotIds);
 
   return (
-    <div className="min-h-screen bg-[#0B0E14] text-slate-100 flex flex-col items-center justify-center p-3 lg:p-5">
-      <div className="w-full max-w-[1120px] grid grid-cols-1 lg:grid-cols-[480px_1fr] gap-6 items-start">
-        {/* Colonne Plateau + Commandes */}
-        <div className="relative mx-auto w-full max-w-[480px] flex flex-col gap-2.5">
-          <div className="relative rounded-xl border-2 border-slate-700/80 bg-[#111622] p-1.5 shadow-2xl mx-auto">
+    <div className="min-h-[100dvh] lg:min-h-screen bg-[#0B0E14] text-slate-100 flex flex-col lg:items-center lg:justify-center px-2 py-2 lg:p-5">
+      <div className="w-full max-w-[1120px] flex-1 lg:flex-initial grid grid-cols-1 lg:grid-cols-[480px_1fr] gap-4 lg:gap-6 items-start">
+        {/* Colonne Plateau + Commandes (tient intégralement dans 100dvh sur mobile) */}
+        <div className="relative mx-auto w-full max-w-[480px] h-[calc(100dvh-16px)] lg:h-auto flex flex-col gap-1.5 lg:gap-2.5">
+          {/* Barre HUD Arcade Mobile (masquée sur desktop car le panneau latéral est affiché) */}
+          <div className="lg:hidden shrink-0 rounded-xl border border-slate-800 bg-[#131823] px-2.5 py-1.5 shadow-lg">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  aria-label={isTestMode ? 'Retour éditeur' : 'Retour catalogue'}
+                  onClick={onExit}
+                  className="p-1.5 rounded-lg border border-slate-800 bg-slate-900 text-slate-200 hover:text-white"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Missions et règles"
+                  onClick={() => setMobileMissionsOpen((prev) => !prev)}
+                  className={`px-2 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${
+                    mobileMissionsOpen
+                      ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                      : 'border-slate-700 bg-slate-800/80 text-slate-200'
+                  }`}
+                >
+                  Missions
+                </button>
+              </div>
+
+              <div className="min-w-0 text-center">
+                <p
+                  data-testid="mobile-hud-score"
+                  className="text-lg font-bold font-mono-num text-white leading-tight truncate"
+                >
+                  {formatScore(hudScore)}
+                </p>
+                <div className="flex items-center justify-center gap-2 text-[10px] font-mono-num text-slate-300">
+                  <span>Bille {hudBall}/3</span>
+                  <span className="text-amber-400 font-bold">
+                    x{hudMultiplier}
+                    {hudRuleStatus.doubleScoringSec > 0 ? ' (x2)' : ''}
+                  </span>
+                  {hudActiveBalls > 1 && (
+                    <span className="font-bold text-amber-300">· {hudActiveBalls}B</span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  aria-label={gyroEnabled ? 'Désactiver le capteur gyroscopique' : 'Activer le capteur gyroscopique'}
+                  onClick={handleToggleGyro}
+                  className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border text-[10px] font-semibold transition-colors ${
+                    gyroEnabled
+                      ? 'border-emerald-500/60 bg-emerald-950/60 text-emerald-300'
+                      : 'border-slate-700 bg-slate-900 text-slate-400'
+                  }`}
+                  title="Secouer le téléphone à gauche/droite"
+                >
+                  <Activity className="w-3.5 h-3.5" />
+                  <span>{gyroEnabled ? 'Gyro' : 'Off'}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={muted ? 'Activer le son' : 'Couper le son'}
+                  onClick={toggleMute}
+                  className="p-1.5 rounded-lg border border-slate-800 bg-slate-900 text-slate-300"
+                >
+                  {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  aria-label={screenState === 'paused' ? 'Reprendre' : 'Mettre en pause'}
+                  onClick={() => {
+                    if (screenStateRef.current === 'playing') {
+                      resetInputs();
+                      updateBodyState('paused');
+                    } else if (screenStateRef.current === 'paused') {
+                      updateBodyState('playing');
+                    }
+                  }}
+                  className="p-1.5 rounded-lg border border-slate-800 bg-slate-900 text-slate-300"
+                >
+                  {screenState === 'paused' ? (
+                    <Play className="w-3.5 h-3.5" />
+                  ) : (
+                    <Pause className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {(motionPulse !== 0 ||
+              hudTilted ||
+              hudBallSaver ||
+              hudRuleStatus.kickbackLit ||
+              hudCombo >= 2 ||
+              gyroError) && (
+              <div className="mt-1 flex flex-wrap items-center justify-center gap-2 text-[10px]">
+                {motionPulse === -1 && (
+                  <span className="font-bold text-sky-300">← Secousse gauche</span>
+                )}
+                {motionPulse === 1 && (
+                  <span className="font-bold text-sky-300">Secousse droite →</span>
+                )}
+                {hudTilted && <span className="font-bold text-rose-400">TILT !</span>}
+                {hudCombo >= 2 && (
+                  <span className="font-semibold text-fuchsia-300">Combo x{hudCombo}</span>
+                )}
+                {hudBallSaver && (
+                  <span className="font-semibold text-emerald-400">
+                    Sauve-Bille {hudRuleStatus.ballSaverSec}s
+                  </span>
+                )}
+                {hudRuleStatus.kickbackLit && (
+                  <span className="font-semibold text-emerald-300">Kickback prêt</span>
+                )}
+                {gyroError && <span className="text-amber-300">{gyroError}</span>}
+              </div>
+            )}
+
+            {bonusEligibleTable && (
+              <div className="mt-1 h-1 w-full rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-150 ${
+                    hudBonusClaimed ? 'bg-emerald-400' : 'bg-amber-400'
+                  }`}
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="relative flex-1 min-h-0 lg:flex-initial flex items-center justify-center rounded-xl border-2 border-slate-700/80 bg-[#111622] p-1 lg:p-1.5 shadow-2xl mx-auto w-full">
             <canvas
               ref={canvasRef}
               width={PLAYFIELD_WIDTH}
               height={PLAYFIELD_HEIGHT}
               data-testid="pinball-canvas"
-              className="max-h-[calc(100vh-146px)] w-auto max-w-full mx-auto block rounded-lg bg-[#0E131D] aspect-[480/780]"
+              onPointerDown={handleCanvasPointerDown}
+              onPointerUp={handleCanvasPointerUp}
+              onPointerCancel={handleCanvasPointerUp}
+              onLostPointerCapture={handleCanvasPointerUp}
+              className="h-full w-auto max-h-full max-w-full lg:h-auto lg:max-h-[calc(100vh-146px)] mx-auto block rounded-lg bg-[#0E131D] aspect-[480/780] touch-none"
             />
 
             {/* Overlay Démarrage */}
             {screenState === 'title' && (
-              <div className="absolute inset-1.5 rounded-lg bg-[#0B0F17]/95 flex flex-col items-center justify-center p-6 text-center">
-                <span className="text-xs font-medium tracking-wider uppercase text-amber-400">
+              <div className="absolute inset-1 lg:inset-1.5 rounded-lg bg-[#0B0F17]/95 flex flex-col items-center justify-center p-4 sm:p-6 text-center overflow-y-auto">
+                <span className="text-[11px] sm:text-xs font-medium tracking-wider uppercase text-amber-400">
                   {isTestMode
                     ? 'Test Éditeur'
                     : table.isOfficial
@@ -546,12 +842,14 @@ export function PinballPlayScreen({
                         ? 'Table Vérifiée Admin'
                         : 'Table Communauté'}
                 </span>
-                <h2 className="mt-2 text-3xl font-bold text-white">{table.name}</h2>
-                <p className="mt-2 max-w-sm text-sm text-slate-300 leading-relaxed">
+                <h2 className="mt-1.5 sm:mt-2 text-2xl sm:text-3xl font-bold text-white">
+                  {table.name}
+                </h2>
+                <p className="mt-1.5 sm:mt-2 max-w-sm text-xs sm:text-sm text-slate-300 leading-relaxed">
                   {table.description}
                 </p>
 
-                <div className="mt-5 flex flex-wrap justify-center items-center gap-3 text-xs text-slate-400">
+                <div className="mt-3 sm:mt-5 flex flex-wrap justify-center items-center gap-2 sm:gap-3 text-xs text-slate-400">
                   <span>{table.difficulty}</span>
                   <span aria-hidden="true">·</span>
                   <span>Record : {formatScore(table.topScore ?? 0)}</span>
@@ -566,19 +864,19 @@ export function PinballPlayScreen({
                 </div>
 
                 {startError && (
-                  <p className="mt-4 rounded-lg border border-rose-500/40 bg-rose-950/70 px-3 py-2 text-xs text-rose-200">
+                  <p className="mt-3 rounded-lg border border-rose-500/40 bg-rose-950/70 px-3 py-2 text-xs text-rose-200">
                     {startError}
                   </p>
                 )}
 
-                <div className="mt-6 flex flex-col w-full max-w-xs gap-2.5">
+                <div className="mt-4 sm:mt-6 flex flex-col w-full max-w-xs gap-2">
                   {!isTestMode && (
                     <button
                       type="button"
                       data-start={profile && profile.credits >= 1 ? 'true' : undefined}
                       disabled={starting}
                       onClick={() => launchSimulation('ranked')}
-                      className="w-full px-5 py-3 rounded-lg bg-amber-500 text-slate-950 font-semibold text-sm hover:bg-amber-400 transition-colors disabled:opacity-50"
+                      className="w-full px-4 py-2.5 sm:py-3 rounded-lg bg-amber-500 text-slate-950 font-semibold text-sm hover:bg-amber-400 transition-colors disabled:opacity-50"
                     >
                       {profile
                         ? profile.credits >= 1
@@ -593,34 +891,58 @@ export function PinballPlayScreen({
                     data-start={isTestMode || !profile || profile.credits < 1 ? 'true' : undefined}
                     disabled={starting}
                     onClick={() => launchSimulation(isTestMode ? 'test' : 'free')}
-                    className="w-full px-5 py-2.5 rounded-lg border border-slate-700 bg-slate-800/90 text-slate-100 font-medium text-sm hover:bg-slate-700 transition-colors"
+                    className="w-full px-4 py-2.5 rounded-lg border border-slate-700 bg-slate-800/90 text-slate-100 font-medium text-sm hover:bg-slate-700 transition-colors"
                   >
                     {isTestMode ? 'Lancer le test' : 'Mode Libre / Entraînement (0 crédit)'}
                   </button>
 
+                  {motionSupported && (
+                    <button
+                      type="button"
+                      onClick={handleToggleGyro}
+                      className={`lg:hidden w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg border text-xs font-medium transition-colors ${
+                        gyroEnabled
+                          ? 'border-emerald-500/50 bg-emerald-950/50 text-emerald-200'
+                          : 'border-slate-700 bg-slate-900 text-slate-300'
+                      }`}
+                    >
+                      <Activity className="w-3.5 h-3.5" />
+                      <span>
+                        {gyroEnabled
+                          ? 'Capteur secousse Gyro : Activé'
+                          : 'Activer secousse Gyro (téléphone)'}
+                      </span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={onExit}
-                    className="mt-1 px-4 py-2 text-xs font-medium text-slate-400 hover:text-slate-200 transition-colors"
+                    className="mt-0.5 px-4 py-1.5 text-xs font-medium text-slate-400 hover:text-slate-200 transition-colors"
                   >
                     {isTestMode ? 'Retour à l’éditeur' : 'Retour au catalogue'}
                   </button>
                 </div>
 
-                <p className="mt-5 text-xs text-slate-400">
-                  ←/→ ou Q/D Batteurs · Espace Lanceur · Shift Secouer · P Pause
+                <p className="mt-3 sm:mt-4 text-[11px] sm:text-xs text-slate-400">
+                  <span className="hidden lg:inline">
+                    ←/→ ou Q/D Batteurs · Espace Lanceur · Shift Secouer · P Pause
+                  </span>
+                  <span className="lg:hidden">
+                    Touchez gauche/droite · Secouez le téléphone pour nudger
+                  </span>
                 </p>
               </div>
             )}
 
             {/* Overlay Pause */}
             {screenState === 'paused' && (
-              <div className="absolute inset-1.5 rounded-lg bg-[#0B0F17]/95 flex flex-col items-center justify-center p-6 text-center">
+              <div className="absolute inset-1 lg:inset-1.5 rounded-lg bg-[#0B0F17]/95 flex flex-col items-center justify-center p-4 sm:p-6 text-center overflow-y-auto">
                 <h3 className="text-2xl font-bold text-white">Partie en pause</h3>
                 <p className="mt-1 text-sm text-slate-400">
                   Score actuel : <span className="font-mono-num text-amber-300">{formatScore(hudScore)}</span>
                 </p>
-                <div className="mt-6 flex flex-col w-full max-w-xs gap-2.5">
+                <div className="mt-5 flex flex-col w-full max-w-xs gap-2.5">
                   <button
                     type="button"
                     onClick={() => updateBodyState('playing')}
@@ -648,7 +970,7 @@ export function PinballPlayScreen({
 
             {/* Overlay Fin de partie */}
             {screenState === 'gameover' && (
-              <div className="absolute inset-1.5 rounded-lg bg-[#0B0F17]/95 flex flex-col items-center justify-center p-6 text-center">
+              <div className="absolute inset-1 lg:inset-1.5 rounded-lg bg-[#0B0F17]/95 flex flex-col items-center justify-center p-4 sm:p-6 text-center overflow-y-auto">
                 <span className="text-xs font-medium uppercase tracking-wider text-slate-400">
                   {activeMode === 'ranked'
                     ? 'Partie Classée terminée'
@@ -656,7 +978,7 @@ export function PinballPlayScreen({
                       ? 'Partie test terminée'
                       : 'Entraînement terminé'}
                 </span>
-                <h3 className="mt-2 text-3xl font-bold font-mono-num text-white">
+                <h3 className="mt-2 text-2xl sm:text-3xl font-bold font-mono-num text-white">
                   {formatScore(hudScore)}
                 </h3>
 
@@ -706,7 +1028,7 @@ export function PinballPlayScreen({
                   </p>
                 )}
 
-                <div className="mt-6 flex flex-col w-full max-w-xs gap-2.5">
+                <div className="mt-5 flex flex-col w-full max-w-xs gap-2.5">
                   <button
                     type="button"
                     data-start="true"
@@ -727,105 +1049,81 @@ export function PinballPlayScreen({
             )}
           </div>
 
-          {/* Commandes tactiles / souris sous le plateau */}
-          <div className="grid grid-cols-3 gap-2">
-            <button
-              type="button"
-              onMouseDown={() => {
-                inputRef.current.leftFlipper = true;
-              }}
-              onMouseUp={() => {
-                inputRef.current.leftFlipper = false;
-              }}
-              onMouseLeave={() => {
-                inputRef.current.leftFlipper = false;
-              }}
-              onTouchStart={(e) => {
-                e.preventDefault();
-                inputRef.current.leftFlipper = true;
-              }}
-              onTouchEnd={(e) => {
-                e.preventDefault();
-                inputRef.current.leftFlipper = false;
-              }}
-              className="py-2.5 rounded-lg border border-slate-700 bg-slate-800/90 text-xs font-semibold text-slate-100 active:bg-amber-500 active:text-slate-950 select-none transition-colors"
-            >
-              Batteur Gauche (←/Q)
-            </button>
+          {/* Commandes tactiles multi-touch / souris sous le plateau */}
+          <div className="shrink-0 space-y-1.5">
+            <div className="grid grid-cols-[1fr_0.82fr_1fr] gap-2">
+              <button
+                type="button"
+                {...bindTouchControl('left')}
+                className="min-h-[48px] lg:min-h-[42px] px-2 py-2 rounded-lg border border-slate-700 bg-slate-800/95 text-xs font-bold text-slate-100 active:bg-amber-500 active:text-slate-950 touch-none select-none transition-colors"
+              >
+                <span>Batteur Gauche</span>
+                <span className="hidden sm:inline text-slate-400 font-medium"> (←/Q)</span>
+              </button>
 
-            <button
-              type="button"
-              onMouseDown={() => {
-                inputRef.current.plungerHeld = true;
-              }}
-              onMouseUp={() => {
-                inputRef.current.plungerHeld = false;
-              }}
-              onMouseLeave={() => {
-                inputRef.current.plungerHeld = false;
-              }}
-              onTouchStart={(e) => {
-                e.preventDefault();
-                inputRef.current.plungerHeld = true;
-              }}
-              onTouchEnd={(e) => {
-                e.preventDefault();
-                inputRef.current.plungerHeld = false;
-              }}
-              className="py-2.5 rounded-lg border border-amber-500/50 bg-amber-500/15 text-xs font-semibold text-amber-200 active:bg-amber-500 active:text-slate-950 select-none transition-colors"
-            >
-              Tirer Bille (Espace)
-            </button>
+              <button
+                type="button"
+                {...bindTouchControl('plunger')}
+                className="min-h-[48px] lg:min-h-[42px] px-2 py-2 rounded-lg border border-amber-500/60 bg-amber-500/20 text-xs font-bold text-amber-200 active:bg-amber-500 active:text-slate-950 touch-none select-none transition-colors"
+              >
+                <span>Tirer</span>
+                <span className="hidden sm:inline text-amber-300/80 font-medium"> (Espace)</span>
+              </button>
 
-            <button
-              type="button"
-              onMouseDown={() => {
-                inputRef.current.rightFlipper = true;
-              }}
-              onMouseUp={() => {
-                inputRef.current.rightFlipper = false;
-              }}
-              onMouseLeave={() => {
-                inputRef.current.rightFlipper = false;
-              }}
-              onTouchStart={(e) => {
-                e.preventDefault();
-                inputRef.current.rightFlipper = true;
-              }}
-              onTouchEnd={(e) => {
-                e.preventDefault();
-                inputRef.current.rightFlipper = false;
-              }}
-              className="py-2.5 rounded-lg border border-slate-700 bg-slate-800/90 text-xs font-semibold text-slate-100 active:bg-amber-500 active:text-slate-950 select-none transition-colors"
-            >
-              Batteur Droit (→/D)
-            </button>
-          </div>
+              <button
+                type="button"
+                {...bindTouchControl('right')}
+                className="min-h-[48px] lg:min-h-[42px] px-2 py-2 rounded-lg border border-slate-700 bg-slate-800/95 text-xs font-bold text-slate-100 active:bg-amber-500 active:text-slate-950 touch-none select-none transition-colors"
+              >
+                <span>Batteur Droit</span>
+                <span className="hidden sm:inline text-slate-400 font-medium"> (→/D)</span>
+              </button>
+            </div>
 
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                inputRef.current.nudgeDir = -1;
-              }}
-              className="py-1.5 rounded-lg border border-slate-800 bg-slate-900/90 text-[11px] font-medium text-slate-300 hover:text-white transition-colors"
-            >
-              Secouer gauche (Shift G)
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                inputRef.current.nudgeDir = 1;
-              }}
-              className="py-1.5 rounded-lg border border-slate-800 bg-slate-900/90 text-[11px] font-medium text-slate-300 hover:text-white transition-colors"
-            >
-              Secouer droite (Shift D)
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  inputRef.current.nudgeDir = -1;
+                }}
+                className="py-1.5 rounded-lg border border-slate-800 bg-slate-900/90 text-[11px] font-medium text-slate-300 hover:text-white active:bg-sky-500/20 touch-none select-none transition-colors"
+              >
+                ← Secouer gauche <span className="hidden sm:inline">(Shift G)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  inputRef.current.nudgeDir = 1;
+                }}
+                className="py-1.5 rounded-lg border border-slate-800 bg-slate-900/90 text-[11px] font-medium text-slate-300 hover:text-white active:bg-sky-500/20 touch-none select-none transition-colors"
+              >
+                Secouer droite → <span className="hidden sm:inline">(Shift D)</span>
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* Panneau HUD latéral */}
-        <aside className="flex flex-col gap-4 rounded-xl border border-slate-800 bg-[#131823] p-6">
+        {/* Panneau HUD latéral (Desktop fixe + tiroir plein écran sur mobile via "Missions") */}
+        <aside
+          className={`${
+            mobileMissionsOpen
+              ? 'fixed inset-0 z-50 overflow-y-auto bg-[#0B0E14]/95 p-4 flex flex-col gap-4'
+              : 'hidden'
+          } lg:static lg:flex lg:flex-col lg:gap-4 lg:rounded-xl lg:border lg:border-slate-800 lg:bg-[#131823] lg:p-6`}
+        >
+          {mobileMissionsOpen && (
+            <div className="lg:hidden flex items-center justify-between border-b border-slate-800 pb-3">
+              <h2 className="text-base font-bold text-white">Missions, Règles &amp; Bonus</h2>
+              <button
+                type="button"
+                onClick={() => setMobileMissionsOpen(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 text-xs font-semibold"
+              >
+                <X className="w-4 h-4" />
+                <span>Fermer</span>
+              </button>
+            </div>
+          )}
           <div className="flex items-center justify-between gap-4 border-b border-slate-800 pb-4">
             <button
               type="button"
