@@ -129,6 +129,16 @@ export async function ensureSeeded(): Promise<void> {
         return;
       }
 
+      // Si l'admin a supprimé toutes les tables (y compris les officielles), ne pas réinjecter les tables de démo
+      const [existingSeedAdmin] = await db
+        .select({ id: players.id })
+        .from(players)
+        .where(eq(players.uid, 'seed-club-admin'))
+        .limit(1);
+      if (existingSeedAdmin) {
+        return;
+      }
+
       // Crée le créateur officiel + 2 joueurs de démonstration pour les classements initiaux
       const [adminCreator] = await db
         .insert(players)
@@ -860,14 +870,14 @@ export async function deleteTableForPlayer(
       if (!existing) {
         throw new AppServiceError(404, 'TABLE_NOT_FOUND', 'Table introuvable.');
       }
-      if (existing.isOfficial) {
+      if (existing.isOfficial && profile.role !== 'admin') {
         throw new AppServiceError(
           403,
           'FORBIDDEN',
-          'Les tables officielles ne peuvent pas être supprimées.',
+          'Seul un administrateur peut supprimer une table officielle.',
         );
       }
-      if (existing.creatorId !== profile.id && profile.role !== 'admin') {
+      if (!existing.isOfficial && existing.creatorId !== profile.id && profile.role !== 'admin') {
         throw new AppServiceError(
           403,
           'FORBIDDEN',

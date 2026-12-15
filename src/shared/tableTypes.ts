@@ -58,6 +58,17 @@ export const TABLE_THEMES: TableTheme[] = [
   },
 ];
 
+export type BumperShape = 'round' | 'square' | 'triangle' | 'slingshot';
+
+export interface ElementActivationRule {
+  enabled: boolean;
+  triggerMode?: 'elements' | 'sequence';
+  triggerElementIds: string[];
+  sequenceId?: string;
+  ordered: boolean;
+  durationSeconds: number;
+}
+
 export interface BumperElement {
   id: string;
   x: number;
@@ -65,6 +76,10 @@ export interface BumperElement {
   radius: number;
   points: number;
   label?: string;
+  shape?: BumperShape;
+  angle?: number;
+  bounceForce?: number;
+  activation?: ElementActivationRule;
 }
 
 export interface TargetElement {
@@ -77,6 +92,7 @@ export interface TargetElement {
   points: number;
   multiplierBoost: number;
   label?: string;
+  activation?: ElementActivationRule;
 }
 
 export interface SlingshotElement {
@@ -109,6 +125,7 @@ export interface BonusLaneElement {
   points: number;
   multiplierBoost: number;
   label: string;
+  activation?: ElementActivationRule;
 }
 
 export interface RampElement {
@@ -122,6 +139,7 @@ export interface RampElement {
   radius: number;
   points: number;
   label: string;
+  activation?: ElementActivationRule;
 }
 
 export interface SpinnerElement {
@@ -132,6 +150,7 @@ export interface SpinnerElement {
   angle: number;
   pointsPerSpin: number;
   label: string;
+  activation?: ElementActivationRule;
 }
 
 export interface ScoopElement {
@@ -143,6 +162,7 @@ export interface ScoopElement {
   ejectVy: number;
   points: number;
   label: string;
+  activation?: ElementActivationRule;
 }
 
 export interface PostElement {
@@ -191,6 +211,9 @@ export interface PinballSequenceRule {
   rewardType: SequenceRewardType;
   bonusPoints: number;
   multiplierGain: number;
+  durationSeconds?: number;
+  powerFactor?: number;
+  multiballCount?: 2 | 3;
 }
 
 export interface PinballMultiballRule {
@@ -384,6 +407,44 @@ export function buildDefaultRulesForTable(data: PinballTableData): PinballRulesC
       jackpotElementIds: jackpotIds,
     },
   };
+}
+
+export function getBumperPolygonVertices(
+  b: Pick<BumperElement, 'x' | 'y' | 'radius' | 'shape' | 'angle'>,
+): Array<{ x: number; y: number }> {
+  const shape = b.shape ?? 'round';
+  if (shape === 'round') return [];
+
+  const rot = b.angle ?? 0;
+  const cos = Math.cos(rot);
+  const sin = Math.sin(rot);
+  const rotatePoint = (lx: number, ly: number) => ({
+    x: b.x + lx * cos - ly * sin,
+    y: b.y + lx * sin + ly * cos,
+  });
+
+  if (shape === 'square') {
+    const s = b.radius * 0.94;
+    return [rotatePoint(-s, -s), rotatePoint(s, -s), rotatePoint(s, s), rotatePoint(-s, s)];
+  }
+
+  if (shape === 'triangle') {
+    const r = b.radius * 1.18;
+    const pts: Array<{ x: number; y: number }> = [];
+    for (let i = 0; i < 3; i++) {
+      const a = -Math.PI / 2 + (i * Math.PI * 2) / 3;
+      pts.push(rotatePoint(Math.cos(a) * r, Math.sin(a) * r));
+    }
+    return pts;
+  }
+
+  // 'slingshot': triangle asymétrique style slingshot de flipper
+  const scale = b.radius * 1.45;
+  return [
+    rotatePoint(-0.52 * scale, -1.0 * scale),
+    rotatePoint(-0.52 * scale, 0.85 * scale),
+    rotatePoint(0.88 * scale, 1.0 * scale),
+  ];
 }
 
 export function getRampControlPoint(ramp: RampElement): { cx: number; cy: number } {
@@ -1013,5 +1074,46 @@ export function validateTableData(data: PinballTableData): string | null {
       return 'La règle Multibille doit contenir au moins 1 élément déclencheur (ou être liée à une séquence).';
     }
   }
+
+  const checkActivation = (label: string, activation?: ElementActivationRule): string | null => {
+    if (!activation?.enabled) return null;
+    if (activation.triggerMode === 'sequence') {
+      const seqExists = (data.rules?.sequences ?? []).some((s) => s.id === activation.sequenceId);
+      if (!seqExists) {
+        return `L’élément « ${label} » nécessite une séquence valide pour s’activer.`;
+      }
+      return null;
+    }
+    if (!activation.triggerElementIds || activation.triggerElementIds.length === 0) {
+      return `L’élément « ${label} » est activable par séquence : choisissez au moins 1 élément déclencheur ou décochez l’option.`;
+    }
+    return null;
+  };
+
+  for (const b of data.bumpers) {
+    const err = checkActivation(b.label || 'Bumper', b.activation);
+    if (err) return err;
+  }
+  for (const t of data.targets) {
+    const err = checkActivation(t.label || 'Cible', t.activation);
+    if (err) return err;
+  }
+  for (const l of data.lanes) {
+    const err = checkActivation(l.label || 'Couloir', l.activation);
+    if (err) return err;
+  }
+  for (const r of data.ramps ?? []) {
+    const err = checkActivation(r.label || 'Rampe', r.activation);
+    if (err) return err;
+  }
+  for (const sp of data.spinners ?? []) {
+    const err = checkActivation(sp.label || 'Moulinet', sp.activation);
+    if (err) return err;
+  }
+  for (const sc of data.scoops ?? []) {
+    const err = checkActivation(sc.label || 'Trou Lock', sc.activation);
+    if (err) return err;
+  }
+
   return null;
 }

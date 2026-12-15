@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, ShieldCheck } from 'lucide-react';
+import { Check, ShieldCheck, Trash2 } from 'lucide-react';
 import { formatThresholdCompact } from '../shared/credits';
 import type { PinballTableRecord, TableDifficulty } from '../shared/tableTypes';
 import { authFetch } from '../lib/supabase';
@@ -7,9 +7,10 @@ import { authFetch } from '../lib/supabase';
 interface AdminPanelProps {
   tables: PinballTableRecord[];
   onTableUpdated: (updated: PinballTableRecord) => void;
+  onDeleteTable: (tableId: number) => Promise<void>;
 }
 
-export function AdminPanel({ tables, onTableUpdated }: AdminPanelProps) {
+export function AdminPanel({ tables, onTableUpdated, onDeleteTable }: AdminPanelProps) {
   const [drafts, setDrafts] = useState<
     Record<
       number,
@@ -36,6 +37,8 @@ export function AdminPanel({ tables, onTableUpdated }: AdminPanelProps) {
 
   const [savingId, setSavingId] = useState<number | null>(null);
   const [savedId, setSavedId] = useState<number | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const getDraft = (t: PinballTableRecord) =>
@@ -89,12 +92,25 @@ export function AdminPanel({ tables, onTableUpdated }: AdminPanelProps) {
     }
   };
 
+  const handleConfirmDelete = async (tableId: number) => {
+    setDeletingId(tableId);
+    setError(null);
+    try {
+      await onDeleteTable(tableId);
+      setConfirmDeleteId(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Suppression impossible.');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   return (
     <section className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-white">Panneau d’administration</h1>
         <p className="mt-1 text-sm text-slate-400">
-          Gérez le statut Officiel, la validation Admin des tables communautaires et le palier de score requis pour débloquer le bonus +3 crédits.
+          Gérez le statut Officiel, la validation Admin des tables communautaires, le palier +3 crédits ou supprimez n’importe quelle table (même officielle).
         </p>
       </div>
 
@@ -219,13 +235,43 @@ export function AdminPanel({ tables, onTableUpdated }: AdminPanelProps) {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-end gap-3">
+                <div className="flex flex-wrap items-center justify-end gap-2">
                   {savedId === table.id && (
                     <span className="inline-flex items-center gap-1 text-xs text-emerald-400">
                       <Check className="w-3.5 h-3.5" />
                       Enregistré
                     </span>
                   )}
+
+                  {confirmDeleteId === table.id ? (
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={deletingId === table.id}
+                        onClick={() => handleConfirmDelete(table.id)}
+                        className="px-3 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-500 disabled:opacity-50 whitespace-nowrap shrink-0"
+                      >
+                        {deletingId === table.id ? 'Suppression...' : 'Confirmer'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="px-2.5 py-2 rounded-lg border border-slate-700 bg-slate-800 text-slate-300 text-xs hover:text-white whitespace-nowrap shrink-0"
+                      >
+                        Annuler
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(table.id)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg border border-rose-500/40 bg-rose-950/35 text-rose-200 text-xs font-medium hover:bg-rose-900/50 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Supprimer</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     disabled={savingId === table.id}

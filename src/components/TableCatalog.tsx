@@ -8,6 +8,7 @@ import {
 import {
   PLAYFIELD_HEIGHT,
   PLAYFIELD_WIDTH,
+  getBumperPolygonVertices,
   getRampControlPoint,
   type PinballTableRecord,
 } from '../shared/tableTypes';
@@ -147,17 +148,31 @@ function MiniPlayfieldPreview({ table }: { table: PinballTableRecord }) {
           strokeWidth="2"
         />
       ))}
-      {data.bumpers.map((b) => (
-        <circle
-          key={b.id}
-          cx={b.x}
-          cy={b.y}
-          r={b.radius}
-          fill={data.theme.bumperColor}
-          stroke="#F8FAFC"
-          strokeWidth="4"
-        />
-      ))}
+      {data.bumpers.map((b) => {
+        const poly = getBumperPolygonVertices(b);
+        if (poly.length >= 3) {
+          return (
+            <polygon
+              key={b.id}
+              points={poly.map((p) => `${p.x},${p.y}`).join(' ')}
+              fill={data.theme.bumperColor}
+              stroke="#F8FAFC"
+              strokeWidth="4"
+            />
+          );
+        }
+        return (
+          <circle
+            key={b.id}
+            cx={b.x}
+            cy={b.y}
+            r={b.radius}
+            fill={data.theme.bumperColor}
+            stroke="#F8FAFC"
+            strokeWidth="4"
+          />
+        );
+      })}
       {(data.upperFlippers ?? []).map((uf) => (
         <line
           key={uf.id}
@@ -448,51 +463,52 @@ export function TableCatalog({
                         </button>
                       </div>
 
-                      {profile && (table.creatorId === profile.id || (!table.isOfficial && profile.role === 'admin')) && (
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => onEditTable(table)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-sky-500/40 bg-sky-950/40 text-sky-200 text-xs font-medium hover:bg-sky-900/50 transition-colors whitespace-nowrap shrink-0"
-                            title="Modifier cette table publiée"
-                          >
-                            <Pencil className="w-3 h-3" />
-                            <span>Modifier</span>
-                          </button>
+                      {profile &&
+                        (profile.role === 'admin' ||
+                          (!table.isOfficial && table.creatorId === profile.id)) && (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onEditTable(table)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-sky-500/40 bg-sky-950/40 text-sky-200 text-xs font-medium hover:bg-sky-900/50 transition-colors whitespace-nowrap shrink-0"
+                              title="Modifier cette table publiée"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>Modifier</span>
+                            </button>
 
-                          {!table.isOfficial && (
-                            confirmDeleteId === table.id ? (
-                              <div className="inline-flex items-center gap-1">
+                            {(!table.isOfficial || profile.role === 'admin') &&
+                              (confirmDeleteId === table.id ? (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={deletingId === table.id}
+                                    onClick={() => handleConfirmDelete(table.id)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-500 disabled:opacity-50 whitespace-nowrap shrink-0"
+                                  >
+                                    {deletingId === table.id ? '...' : 'Confirmer'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(null)}
+                                    className="px-2 py-1.5 rounded-lg border border-slate-700 bg-slate-800 text-slate-300 text-xs hover:text-white whitespace-nowrap shrink-0"
+                                  >
+                                    Annuler
+                                  </button>
+                                </div>
+                              ) : (
                                 <button
                                   type="button"
-                                  disabled={deletingId === table.id}
-                                  onClick={() => handleConfirmDelete(table.id)}
-                                  className="px-2.5 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-500 disabled:opacity-50 whitespace-nowrap shrink-0"
+                                  onClick={() => setConfirmDeleteId(table.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-500/40 bg-rose-950/35 text-rose-200 text-xs font-medium hover:bg-rose-900/50 transition-colors whitespace-nowrap shrink-0"
+                                  title="Supprimer cette table"
                                 >
-                                  {deletingId === table.id ? '...' : 'Confirmer'}
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>Supprimer</span>
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteId(null)}
-                                  className="px-2 py-1.5 rounded-lg border border-slate-700 bg-slate-800 text-slate-300 text-xs hover:text-white whitespace-nowrap shrink-0"
-                                >
-                                  Annuler
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(table.id)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-500/40 bg-rose-950/35 text-rose-200 text-xs font-medium hover:bg-rose-900/50 transition-colors whitespace-nowrap shrink-0"
-                                title="Supprimer cette table"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                                <span>Supprimer</span>
-                              </button>
-                            )
-                          )}
-                        </div>
-                      )}
+                              ))}
+                          </div>
+                        )}
                     </div>
                   </div>
                 </article>

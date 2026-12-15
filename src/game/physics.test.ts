@@ -4,10 +4,12 @@ import {
   INITIAL_SEED_TABLES,
   computeTableSignature,
   createDefaultBaseTableData,
+  validateTableData,
 } from '../shared/tableTypes';
 import {
   STUCK_TIMEOUT_SEC,
   createPinballSimulation,
+  isElementActivated,
   stepPinballSimulation,
   triggerMultiball,
 } from './physics';
@@ -379,4 +381,187 @@ test('skill shot lane awards 2.5x lane points right after exiting shooter lane',
   assert.equal(sim.score, Math.round(lane.points * 2.5));
   assert.equal(sim.skillShotLaneId, null);
 });
+
+test('square, triangle, and slingshot bumper shapes collide, bounce, and award points', () => {
+  const shapes: Array<'square' | 'triangle' | 'slingshot'> = ['square', 'triangle', 'slingshot'];
+
+  for (const shape of shapes) {
+    const table = createDefaultBaseTableData(0);
+    table.bumpers = [
+      {
+        id: `b-${shape}`,
+        x: 220,
+        y: 260,
+        radius: 24,
+        points: 250_000,
+        label: shape.toUpperCase(),
+        shape,
+        angle: 0,
+        bounceForce: 540,
+      },
+    ];
+    table.targets = [];
+    table.lanes = [];
+    table.ramps = [];
+    table.spinners = [];
+    table.scoops = [];
+    table.slingshots = [];
+
+    const sim = createPinballSimulation(table);
+    sim.balls[0].inShooterLane = false;
+    sim.balls[0].gateClosed = true;
+    sim.balls[0].x = 220;
+    sim.balls[0].y = 260 - 28;
+    sim.balls[0].vx = 0;
+    sim.balls[0].vy = 240;
+
+    let scored = false;
+    for (let i = 0; i < 6; i++) {
+      stepPinballSimulation(sim, 1 / 60, idleInput);
+      if (sim.score >= 250_000) {
+        scored = true;
+        break;
+      }
+    }
+    assert.equal(scored, true, `Expected ${shape} bumper to score`);
+    assert.ok(sim.balls[0].vy < 0 || Math.hypot(sim.balls[0].vx, sim.balls[0].vy) > 300);
+  }
+});
+
+test('sequence-gated ramp stays locked until C1, C2, C3 are hit, stays active for 10s, then re-locks', () => {
+  const table = createDefaultBaseTableData(0);
+  const t1 = table.targets[0];
+  const t2 = table.targets[1];
+  const t3 = table.targets[2];
+  const ramp = table.ramps![0];
+
+  ramp.activation = {
+    enabled: true,
+    triggerMode: 'elements',
+    triggerElementIds: [t1.id, t2.id, t3.id],
+    ordered: false,
+    durationSeconds: 10,
+  };
+
+  const sim = createPinballSimulation(table);
+  sim.balls[0].inShooterLane = false;
+  sim.balls[0].gateClosed = true;
+
+  // 1) Avant d'avoir touché les 3 cibles, la rampe est verrouillée et ne capture pas la bille
+  assert.equal(isElementActivated(sim, ramp.id, ramp.activation), false);
+  sim.balls[0].x = ramp.x;
+  sim.balls[0].y = ramp.y;
+  sim.balls[0].vx = 0;
+  sim.balls[0].vy = -300;
+  stepPinballSimulation(sim, 1 / 60, idleInput);
+  assert.equal(sim.balls[0].rampTraversal, null);
+
+  // 2) Toucher C1, C2, C3 dans n'importe quel ordre (ex: C3 -> C1 -> C2)
+  sim.balls[0].x = t3.x + 5;
+  sim.balls[0].y = t3.y;
+  sim.balls[0].vx = -260;
+  sim.balls[0].vy = 0;
+  stepPinballSimulation(sim, 1 / 60, idleInput);
+  assert.equal(isElementActivated(sim, ramp.id, ramp.activation), false);
+
+  sim.balls[0].x = t1.x + 5;
+  sim.balls[0].y = t1.y;
+  sim.balls[0].vx = -260;
+  sim.balls[0].vy = 0;
+  stepPinballSimulation(sim, 1 / 60, idleInput);
+  assert.equal(isElementActivated(sim, ramp.id, ramp.activation), false);
+
+  sim.balls[0].x = t2.x + 5;
+  sim.balls[0].y = t2.y;
+  sim.balls[0].vx = -260;
+  sim.balls[0].vy = 0;
+  stepPinballSimulation(sim, 1 / 60, idleInput);
+
+  // La rampe est désormais activée pour ~10 secondes
+  assert.equal(isElementActivated(sim, ramp.id, ramp.activation), true);
+  assert.ok((sim.elementActivationTimers[ramp.id] ?? 0) > 9.5);
+
+  // 3) La bille peut maintenant emprunter la rampe
+  sim.balls[0].x = ramp.x;
+  sim.balls[0].y = ramp.y;
+  sim.balls[0].vx = 0;
+  sim.balls[0].vy = -350;
+  stepPinballSimulation(sim, 1 / 60, idleInput);
+  const enteredRamp = sim.balls[0].rampTraversal as { rampId: string } | null;
+  assert.equal(enteredRamp?.rampId, ramp.id);
+
+  // 4) Après 10.5s sans re-déclenchement, la rampe se verrouille à nouveau
+  for (let i = 0; i < 650; i++) {
+    // Maintenir la bille dans le plateau (hors drain) pour tester uniquement l'expiration du timer
+    sim.balls[0].rampTraversal = null;
+    sim.balls[0].x = 220;
+    sim.balls[0].y = 300;
+    sim.balls[0].vx = 0;
+    sim.balls[0].vy = 0;
+    stepPinballSimulation(sim, 1 / 60, idleInput);
+  }
+  assert.equal(isElementActivated(sim, ramp.id, ramp.activation), false);
+});
+
+test('custom sequence reward factors, durations, and board multiplier gains apply accurately', () => {
+  const table = createDefaultBaseTableData(0);
+  const t1 = table.targets[0];
+  const bumper = table.bumpers[0];
+
+  table.rules!.sequences = [
+    {
+      id: 'seq-custom',
+      name: 'Supercharge Custom 5x',
+      elementIds: [t1.id],
+      ordered: true,
+      rewardType: 'bumper_surge',
+      bonusPoints: 500_000,
+      multiplierGain: 2,
+      durationSeconds: 20,
+      powerFactor: 5,
+    },
+  ];
+
+  const sim = createPinballSimulation(table);
+  sim.balls[0].inShooterLane = false;
+  sim.balls[0].gateClosed = true;
+
+  // Déclenche la séquence en touchant t1
+  sim.balls[0].x = t1.x + 5;
+  sim.balls[0].y = t1.y;
+  sim.balls[0].vx = -260;
+  sim.balls[0].vy = 0;
+  stepPinballSimulation(sim, 1 / 60, idleInput);
+
+  assert.equal(sim.multiplier, 3); // 1 + 2
+  assert.equal(sim.bumperSurgeFactor, 5);
+  assert.ok(sim.bumperSurgeTimer > 19.5);
+
+  const scoreAfterTarget = sim.score;
+  // Toucher un bumper : 5x powerFactor * 3x multiplicateur plateau = 15x points de base
+  sim.balls[0].x = bumper.x;
+  sim.balls[0].y = bumper.y - bumper.radius - 2;
+  sim.balls[0].vx = 0;
+  sim.balls[0].vy = 220;
+  stepPinballSimulation(sim, 1 / 60, idleInput);
+
+  assert.equal(sim.score - scoreAfterTarget, bumper.points * 15);
+});
+
+test('validateTableData rejects activatable elements with empty trigger lists', () => {
+  const table = createDefaultBaseTableData(0);
+  table.ramps![0].activation = {
+    enabled: true,
+    triggerMode: 'elements',
+    triggerElementIds: [],
+    ordered: false,
+    durationSeconds: 10,
+  };
+  const err = validateTableData(table);
+  assert.ok(err !== null && err.includes('activable'));
+
+  table.ramps![0].activation.triggerElementIds = [table.targets[0].id];
+  assert.equal(validateTableData(table), null);
+});
+
 

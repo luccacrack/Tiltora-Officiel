@@ -66,6 +66,12 @@ interface PinballPlayScreenProps {
 
 type ScreenState = 'title' | 'playing' | 'paused' | 'gameover';
 
+interface ActiveUnlockedObjectHud {
+  id: string;
+  label: string;
+  sec: number | null;
+}
+
 interface HudRuleStatus {
   seqIndex: number;
   seqCompletedIds: string[];
@@ -74,11 +80,27 @@ interface HudRuleStatus {
   kickbackLit: boolean;
   ballSaverSec: number;
   bumperSurgeSec: number;
+  bumperSurgeFactor: number;
   doubleScoringSec: number;
+  doubleScoringFactor: number;
+  activeUnlockedObjects: ActiveUnlockedObjectHud[];
   goalHint: string;
 }
 
-function buildRuleStatusFromSim(sim: PinballSimulation): HudRuleStatus {
+function buildRuleStatusFromSim(
+  sim: PinballSimulation,
+  ruleOptionsMap?: Map<string, string>,
+): HudRuleStatus {
+  const activeUnlockedObjects: ActiveUnlockedObjectHud[] = Object.entries(
+    sim.elementActivationTimers,
+  )
+    .filter(([, t]) => t > 0)
+    .map(([id, t]) => ({
+      id,
+      label: ruleOptionsMap?.get(id) ?? id,
+      sec: Number.isFinite(t) ? Math.ceil(t) : null,
+    }));
+
   return {
     seqIndex: sim.sequenceIndex,
     seqCompletedIds: [...sim.sequenceCompletedIds],
@@ -87,7 +109,10 @@ function buildRuleStatusFromSim(sim: PinballSimulation): HudRuleStatus {
     kickbackLit: sim.kickbackLit,
     ballSaverSec: Math.ceil(sim.ballSaverTimer),
     bumperSurgeSec: Math.ceil(sim.bumperSurgeTimer),
+    bumperSurgeFactor: sim.bumperSurgeFactor,
     doubleScoringSec: Math.ceil(sim.doubleScoringTimer),
+    doubleScoringFactor: sim.doubleScoringFactor,
+    activeUnlockedObjects,
     goalHint: getPlayfieldGoalHint(sim),
   };
 }
@@ -148,7 +173,7 @@ export function PinballPlayScreen({
   const [hudMultiplier, setHudMultiplier] = useState(1);
   const [hudCombo, setHudCombo] = useState(0);
   const [hudRuleStatus, setHudRuleStatus] = useState<HudRuleStatus>(() =>
-    buildRuleStatusFromSim(simRef.current),
+    buildRuleStatusFromSim(simRef.current, ruleOptionsMap),
   );
   const [hudBallSaver, setHudBallSaver] = useState(false);
   const [hudTilted, setHudTilted] = useState(false);
@@ -299,7 +324,7 @@ export function PinballPlayScreen({
       setHudActiveBalls(1);
       setHudMultiplier(1);
       setHudCombo(0);
-      setHudRuleStatus(buildRuleStatusFromSim(nextSim));
+      setHudRuleStatus(buildRuleStatusFromSim(nextSim, ruleOptionsMap));
       setHudBallSaver(false);
       setHudTilted(false);
       setHudBonusClaimed(false);
@@ -343,6 +368,7 @@ export function PinballPlayScreen({
     let prevSaverSec = 0;
     let prevSurgeSec = 0;
     let prevDoubleSec = 0;
+    let prevUnlockedKey = '';
     let prevGoalHint = '';
     let prevTilted = false;
     let prevBonusReached = false;
@@ -381,6 +407,10 @@ export function PinballPlayScreen({
         const saverSec = Math.ceil(sim.ballSaverTimer);
         const surgeSec = Math.ceil(sim.bumperSurgeTimer);
         const doubleSec = Math.ceil(sim.doubleScoringTimer);
+        const unlockedKey = Object.entries(sim.elementActivationTimers)
+          .filter(([, t]) => t > 0)
+          .map(([id, t]) => `${id}:${Number.isFinite(t) ? Math.ceil(t) : 'inf'}`)
+          .join(',');
         const tiltedOn = sim.tiltTimer > 0;
         const nextHint = getPlayfieldGoalHint(sim);
 
@@ -398,6 +428,7 @@ export function PinballPlayScreen({
           saverSec !== prevSaverSec ||
           surgeSec !== prevSurgeSec ||
           doubleSec !== prevDoubleSec ||
+          unlockedKey !== prevUnlockedKey ||
           nextHint !== prevGoalHint ||
           tiltedOn !== prevTilted ||
           sim.bonusNotified !== prevBonusReached;
@@ -417,6 +448,7 @@ export function PinballPlayScreen({
           prevSaverSec = saverSec;
           prevSurgeSec = surgeSec;
           prevDoubleSec = doubleSec;
+          prevUnlockedKey = unlockedKey;
           prevGoalHint = nextHint;
           prevTilted = tiltedOn;
           prevBonusReached = sim.bonusNotified;
@@ -426,7 +458,7 @@ export function PinballPlayScreen({
           setHudActiveBalls(sim.balls.length);
           setHudMultiplier(sim.multiplier);
           setHudCombo(sim.comboCount);
-          setHudRuleStatus(buildRuleStatusFromSim(sim));
+          setHudRuleStatus(buildRuleStatusFromSim(sim, ruleOptionsMap));
           setHudBallSaver(saverSec > 0);
           setHudTilted(tiltedOn);
           setHudBonusClaimed(sim.bonusNotified);
@@ -1198,6 +1230,7 @@ export function PinballPlayScreen({
               hudBallSaver ||
               hudRuleStatus.bumperSurgeSec > 0 ||
               hudRuleStatus.doubleScoringSec > 0 ||
+              hudRuleStatus.activeUnlockedObjects.length > 0 ||
               hudRuleStatus.kickbackLit ||
               hudTilted) && (
               <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
@@ -1209,14 +1242,22 @@ export function PinballPlayScreen({
                 )}
                 {hudRuleStatus.bumperSurgeSec > 0 && (
                   <span className="font-semibold font-mono-num text-sky-300">
-                    Bumpers 3x · {hudRuleStatus.bumperSurgeSec}s
+                    Bumpers {hudRuleStatus.bumperSurgeFactor}x · {hudRuleStatus.bumperSurgeSec}s
                   </span>
                 )}
                 {hudRuleStatus.doubleScoringSec > 0 && (
                   <span className="font-semibold font-mono-num text-fuchsia-300">
-                    Score x2 · {hudRuleStatus.doubleScoringSec}s
+                    Score x{hudRuleStatus.doubleScoringFactor} · {hudRuleStatus.doubleScoringSec}s
                   </span>
                 )}
+                {hudRuleStatus.activeUnlockedObjects.map((obj) => (
+                  <span
+                    key={obj.id}
+                    className="font-semibold font-mono-num text-emerald-300"
+                  >
+                    {obj.label} actif · {obj.sec !== null ? `${obj.sec}s` : 'Bille'}
+                  </span>
+                ))}
                 {hudBallSaver && (
                   <span className="font-semibold font-mono-num text-emerald-400">
                     Sauve-Bille · {hudRuleStatus.ballSaverSec}s
@@ -1273,7 +1314,9 @@ export function PinballPlayScreen({
               <p className="text-xs uppercase tracking-wider text-slate-400">Multiplicateur</p>
               <p className="mt-1.5 text-xl font-bold font-mono-num text-amber-400">
                 x{hudMultiplier}
-                {hudRuleStatus.doubleScoringSec > 0 ? ' (x2)' : ''}
+                {hudRuleStatus.doubleScoringSec > 0
+                  ? ` (x${hudRuleStatus.doubleScoringFactor})`
+                  : ''}
               </p>
             </div>
           </div>

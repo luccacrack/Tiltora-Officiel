@@ -24,9 +24,12 @@ import {
   getRampControlPoint,
   normalizeTableData,
   validateTableData,
+  type BumperShape,
+  type ElementActivationRule,
   type PinballSequenceRule,
   type PinballTableData,
   type PinballTableRecord,
+  type RuleTargetOption,
   type SequenceRewardType,
   type TableDifficulty,
 } from '../shared/tableTypes';
@@ -64,7 +67,6 @@ type EditorTool =
   | 'scoop'
   | 'post'
   | 'upperFlipper'
-  | 'slingshot'
   | 'wall';
 
 type DragKind = 'element' | 'ramp-exit' | 'ramp-ctrl' | 'wall-p1' | 'wall-p2';
@@ -87,6 +89,200 @@ function getFlipperGapPreset(flippers: PinballTableData['flippers']): 'serre' | 
   return 'standard';
 }
 
+const BUMPER_SHAPE_LABELS: Record<BumperShape, string> = {
+  round: 'Rond',
+  square: 'Carré',
+  triangle: 'Triangle',
+  slingshot: 'Slingshot',
+};
+
+function ElementActivationPanel({
+  elementId,
+  activation,
+  ruleOptions,
+  ruleOptionById,
+  sequences,
+  onChange,
+}: {
+  elementId: string;
+  activation?: ElementActivationRule;
+  ruleOptions: RuleTargetOption[];
+  ruleOptionById: Map<string, string>;
+  sequences: PinballSequenceRule[];
+  onChange: (next: ElementActivationRule | undefined) => void;
+}) {
+  const enabled = Boolean(activation?.enabled);
+  const current: ElementActivationRule = activation ?? {
+    enabled: false,
+    triggerMode: 'elements',
+    triggerElementIds: [],
+    sequenceId: sequences[0]?.id,
+    ordered: false,
+    durationSeconds: 10,
+  };
+  const availableTriggers = ruleOptions.filter((o) => o.id !== elementId);
+
+  return (
+    <div className="mt-4 pt-3 border-t border-slate-800 space-y-3 text-xs">
+      <label className="inline-flex items-center gap-2 cursor-pointer text-emerald-300 font-medium">
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(e) => {
+            if (!e.target.checked) {
+              onChange(undefined);
+            } else {
+              onChange({
+                enabled: true,
+                triggerMode: current.triggerMode ?? 'elements',
+                triggerElementIds:
+                  current.triggerElementIds.length > 0
+                    ? current.triggerElementIds
+                    : availableTriggers.slice(0, 3).map((o) => o.id),
+                sequenceId: current.sequenceId ?? sequences[0]?.id,
+                ordered: current.ordered,
+                durationSeconds: current.durationSeconds || 10,
+              });
+            }
+          }}
+          className="accent-emerald-400"
+        />
+        <span>Activable uniquement après une séquence</span>
+      </label>
+
+      {enabled && (
+        <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/20 p-3 space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-slate-300">Condition d’ouverture</label>
+              <select
+                value={current.triggerMode ?? 'elements'}
+                onChange={(e) => {
+                  const mode = e.target.value as 'elements' | 'sequence';
+                  onChange({
+                    ...current,
+                    enabled: true,
+                    triggerMode: mode,
+                    sequenceId: current.sequenceId ?? sequences[0]?.id,
+                  });
+                }}
+                className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+              >
+                <option value="elements">Toucher des éléments (ex: C1, C2, C3)</option>
+                <option value="sequence">Terminer une séquence</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-slate-300">
+                Durée active (sec · 0 = toute la bille)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={120}
+                step={1}
+                value={current.durationSeconds}
+                onChange={(e) => {
+                  const dur = Math.max(0, Math.min(120, Math.floor(Number(e.target.value) || 0)));
+                  onChange({ ...current, enabled: true, durationSeconds: dur });
+                }}
+                className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white font-mono-num"
+              />
+            </div>
+          </div>
+
+          {current.triggerMode === 'sequence' ? (
+            <div>
+              <label className="block text-slate-300">Séquence requise</label>
+              <select
+                value={current.sequenceId ?? ''}
+                onChange={(e) =>
+                  onChange({ ...current, enabled: true, sequenceId: e.target.value })
+                }
+                className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+              >
+                {sequences.length === 0 && <option value="">Aucune séquence disponible</option>}
+                {sequences.map((seq) => (
+                  <option key={seq.id} value={seq.id}>
+                    {seq.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-300">
+                  Éléments à toucher ({current.triggerElementIds.length})
+                </span>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer text-emerald-200">
+                  <input
+                    type="checkbox"
+                    checked={current.ordered}
+                    onChange={(e) =>
+                      onChange({ ...current, enabled: true, ordered: e.target.checked })
+                    }
+                    className="accent-emerald-400"
+                  />
+                  <span>Dans l’ordre exact</span>
+                </label>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {current.triggerElementIds.map((elId, idx) => (
+                  <span
+                    key={`${elId}-${idx}`}
+                    className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-950/60 px-2 py-0.5 text-emerald-200"
+                  >
+                    <span>
+                      {current.ordered ? `${idx + 1}. ` : ''}
+                      {ruleOptionById.get(elId) ?? elId}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChange({
+                          ...current,
+                          enabled: true,
+                          triggerElementIds: current.triggerElementIds.filter((_, i) => i !== idx),
+                        })
+                      }
+                      className="text-emerald-300 hover:text-white"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap gap-1">
+                {availableTriggers.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() =>
+                      onChange({
+                        ...current,
+                        enabled: true,
+                        triggerElementIds: [...current.triggerElementIds, opt.id],
+                      })
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-700 bg-slate-900 text-slate-300 hover:border-emerald-400 hover:text-emerald-200"
+                  >
+                    <Plus className="w-2.5 h-2.5" />
+                    <span>{opt.displayName}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function TableEditor({
   profile,
   editingTable,
@@ -104,6 +300,7 @@ export function TableEditor({
   const normalizedData = useMemo(() => normalizeTableData(draftData), [draftData]);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [tool, setTool] = useState<EditorTool>('select');
+  const [bumperPlacementShape, setBumperPlacementShape] = useState<BumperShape>('round');
   const [rightTab, setRightTab] = useState<RightPanelTab>('design');
   const [selectedId, setSelectedId] = useState<string | null>(
     normalizedData.bumpers[0]?.id ?? null,
@@ -139,6 +336,14 @@ export function TableEditor({
 
   const deleteSelected = useCallback(() => {
     if (!selectedId) return;
+    const stripTrigger = (act?: ElementActivationRule): ElementActivationRule | undefined =>
+      act
+        ? {
+            ...act,
+            triggerElementIds: act.triggerElementIds.filter((id) => id !== selectedId),
+          }
+        : undefined;
+
     updateTableData((prev) => {
       const nextRules = prev.rules
         ? {
@@ -159,12 +364,24 @@ export function TableEditor({
 
       return {
         ...prev,
-        bumpers: prev.bumpers.filter((b) => b.id !== selectedId),
-        targets: prev.targets.filter((t) => t.id !== selectedId),
-        lanes: prev.lanes.filter((l) => l.id !== selectedId),
-        ramps: (prev.ramps ?? []).filter((r) => r.id !== selectedId),
-        spinners: (prev.spinners ?? []).filter((sp) => sp.id !== selectedId),
-        scoops: (prev.scoops ?? []).filter((sc) => sc.id !== selectedId),
+        bumpers: prev.bumpers
+          .filter((b) => b.id !== selectedId)
+          .map((b) => (b.activation ? { ...b, activation: stripTrigger(b.activation) } : b)),
+        targets: prev.targets
+          .filter((t) => t.id !== selectedId)
+          .map((t) => (t.activation ? { ...t, activation: stripTrigger(t.activation) } : t)),
+        lanes: prev.lanes
+          .filter((l) => l.id !== selectedId)
+          .map((l) => (l.activation ? { ...l, activation: stripTrigger(l.activation) } : l)),
+        ramps: (prev.ramps ?? [])
+          .filter((r) => r.id !== selectedId)
+          .map((r) => (r.activation ? { ...r, activation: stripTrigger(r.activation) } : r)),
+        spinners: (prev.spinners ?? [])
+          .filter((sp) => sp.id !== selectedId)
+          .map((sp) => (sp.activation ? { ...sp, activation: stripTrigger(sp.activation) } : sp)),
+        scoops: (prev.scoops ?? [])
+          .filter((sc) => sc.id !== selectedId)
+          .map((sc) => (sc.activation ? { ...sc, activation: stripTrigger(sc.activation) } : sc)),
         posts: (prev.posts ?? []).filter((p) => p.id !== selectedId),
         upperFlippers: (prev.upperFlippers ?? []).filter((uf) => uf.id !== selectedId),
         slingshots: prev.slingshots.filter((s) => s.id !== selectedId),
@@ -317,7 +534,17 @@ export function TableEditor({
         ...prev,
         bumpers: [
           ...prev.bumpers,
-          { id, x, y, radius: 22, points: 250_000, label: `B${prev.bumpers.length + 1}` },
+          {
+            id,
+            x,
+            y,
+            radius: bumperPlacementShape === 'slingshot' ? 24 : 22,
+            points: bumperPlacementShape === 'slingshot' ? 160_000 : 250_000,
+            label: `B${prev.bumpers.length + 1}`,
+            shape: bumperPlacementShape,
+            angle: 0,
+            bounceForce: bumperPlacementShape === 'slingshot' ? 560 : 460,
+          },
         ],
       }));
       setSelectedId(id);
@@ -482,30 +709,6 @@ export function TableEditor({
             y,
             length: 42,
             label: `FH${(prev.upperFlippers?.length ?? 0) + 1}`,
-          },
-        ],
-      }));
-      setSelectedId(id);
-      setTool('select');
-      return;
-    }
-
-    if (tool === 'slingshot') {
-      const id = uid('s');
-      updateTableData((prev) => ({
-        ...prev,
-        slingshots: [
-          ...prev.slingshots,
-          {
-            id,
-            x1: x - 20,
-            y1: y - 40,
-            x2: x - 20,
-            y2: y + 35,
-            x3: x + 28,
-            y3: y + 48,
-            bounceForce: 540,
-            points: 150_000,
           },
         ],
       }));
@@ -941,36 +1144,57 @@ export function TableEditor({
       <div className="grid grid-cols-1 lg:grid-cols-[440px_1fr] gap-6 items-start">
         {/* Zone Canvas éditeur */}
         <div className="space-y-3">
-          <div className="flex flex-wrap gap-1.5 rounded-lg border border-slate-800 bg-[#131823] p-2">
-            {(
-              [
-                ['select', 'Déplacer', MousePointer],
-                ['bumper', '+ Bumper', PlusCircle],
-                ['target', '+ Cible', PlusCircle],
-                ['lane', '+ Couloir', PlusCircle],
-                ['ramp', '+ Rampe', PlusCircle],
-                ['spinner', '+ Moulinet', PlusCircle],
-                ['scoop', '+ Trou Lock', PlusCircle],
-                ['post', '+ Plot', PlusCircle],
-                ['upperFlipper', '+ Batteur haut', PlusCircle],
-                ['slingshot', '+ Slingshot', PlusCircle],
-                ['wall', '+ Mur', PlusCircle],
-              ] as const
-            ).map(([key, label, Icon]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setTool(key)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  tool === key
-                    ? 'bg-amber-500 text-slate-950 font-semibold'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{label}</span>
-              </button>
-            ))}
+          <div className="space-y-2 rounded-lg border border-slate-800 bg-[#131823] p-2">
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  ['select', 'Déplacer', MousePointer],
+                  ['bumper', '+ Bumper', PlusCircle],
+                  ['target', '+ Cible', PlusCircle],
+                  ['lane', '+ Couloir', PlusCircle],
+                  ['ramp', '+ Rampe', PlusCircle],
+                  ['spinner', '+ Moulinet', PlusCircle],
+                  ['scoop', '+ Trou Lock', PlusCircle],
+                  ['post', '+ Plot', PlusCircle],
+                  ['upperFlipper', '+ Batteur haut', PlusCircle],
+                  ['wall', '+ Mur', PlusCircle],
+                ] as const
+              ).map(([key, label, Icon]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setTool(key)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    tool === key
+                      ? 'bg-amber-500 text-slate-950 font-semibold'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+
+            {tool === 'bumper' && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-800 text-xs">
+                <span className="text-slate-400 mr-1">Style du bumper :</span>
+                {(['round', 'square', 'triangle', 'slingshot'] as const).map((shape) => (
+                  <button
+                    key={shape}
+                    type="button"
+                    onClick={() => setBumperPlacementShape(shape)}
+                    className={`px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors ${
+                      bumperPlacementShape === shape
+                        ? 'border-amber-400 bg-amber-500/20 text-amber-200 font-semibold'
+                        : 'border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {BUMPER_SHAPE_LABELS[shape]}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="rounded-xl border border-slate-800 bg-[#111622] p-1.5">
@@ -1042,189 +1266,337 @@ export function TableEditor({
                 )}
 
                 {selectedBumper && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-                    <div>
-                      <label className="block text-slate-300">Nom / Repère (Règles)</label>
-                      <input
-                        type="text"
-                        maxLength={6}
-                        value={selectedBumper.label ?? ''}
-                        onChange={(e) => {
-                          const lbl = e.target.value;
-                          updateTableData((prev) => ({
-                            ...prev,
-                            bumpers: prev.bumpers.map((b) =>
-                              b.id === selectedBumper.id ? { ...b, label: lbl } : b,
-                            ),
-                          }));
-                        }}
-                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
-                      />
+                  <div className="space-y-4 text-xs">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-slate-300 mr-1">Style :</span>
+                      {(['round', 'square', 'triangle', 'slingshot'] as const).map((shape) => {
+                        const active = (selectedBumper.shape ?? 'round') === shape;
+                        return (
+                          <button
+                            key={shape}
+                            type="button"
+                            onClick={() =>
+                              updateTableData((prev) => ({
+                                ...prev,
+                                bumpers: prev.bumpers.map((b) =>
+                                  b.id === selectedBumper.id
+                                    ? {
+                                        ...b,
+                                        shape,
+                                        bounceForce:
+                                          b.bounceForce ?? (shape === 'slingshot' ? 560 : 460),
+                                      }
+                                    : b,
+                                ),
+                              }))
+                            }
+                            className={`px-2.5 py-1 rounded border font-medium transition-colors ${
+                              active
+                                ? 'border-amber-400 bg-amber-500/20 text-amber-200 font-semibold'
+                                : 'border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
+                            }`}
+                          >
+                            {BUMPER_SHAPE_LABELS[shape]}
+                          </button>
+                        );
+                      })}
                     </div>
-                    <div>
-                      <label className="block text-slate-300">Points par impact</label>
-                      <input
-                        type="number"
-                        min={1000}
-                        step={50000}
-                        value={selectedBumper.points}
-                        onChange={(e) => {
-                          const val = Math.max(1000, Number(e.target.value) || 1000);
-                          updateTableData((prev) => ({
-                            ...prev,
-                            bumpers: prev.bumpers.map((b) =>
-                              b.id === selectedBumper.id ? { ...b, points: val } : b,
-                            ),
-                          }));
-                        }}
-                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono-num"
-                      />
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-slate-300">Nom / Repère (Règles)</label>
+                        <input
+                          type="text"
+                          maxLength={6}
+                          value={selectedBumper.label ?? ''}
+                          onChange={(e) => {
+                            const lbl = e.target.value;
+                            updateTableData((prev) => ({
+                              ...prev,
+                              bumpers: prev.bumpers.map((b) =>
+                                b.id === selectedBumper.id ? { ...b, label: lbl } : b,
+                              ),
+                            }));
+                          }}
+                          className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-300">Points par impact</label>
+                        <input
+                          type="number"
+                          min={1000}
+                          step={50000}
+                          value={selectedBumper.points}
+                          onChange={(e) => {
+                            const val = Math.max(1000, Number(e.target.value) || 1000);
+                            updateTableData((prev) => ({
+                              ...prev,
+                              bumpers: prev.bumpers.map((b) =>
+                                b.id === selectedBumper.id ? { ...b, points: val } : b,
+                              ),
+                            }));
+                          }}
+                          className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono-num"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-300">
+                          Taille ({selectedBumper.radius}px)
+                        </label>
+                        <input
+                          type="range"
+                          min={16}
+                          max={38}
+                          value={selectedBumper.radius}
+                          onChange={(e) => {
+                            const r = Number(e.target.value);
+                            updateTableData((prev) => ({
+                              ...prev,
+                              bumpers: prev.bumpers.map((b) =>
+                                b.id === selectedBumper.id ? { ...b, radius: r } : b,
+                              ),
+                            }));
+                          }}
+                          className="mt-3 w-full accent-amber-500"
+                        />
+                      </div>
                     </div>
-                    <div>
-                      <label className="block text-slate-300">Rayon ({selectedBumper.radius}px)</label>
-                      <input
-                        type="range"
-                        min={16}
-                        max={34}
-                        value={selectedBumper.radius}
-                        onChange={(e) => {
-                          const r = Number(e.target.value);
-                          updateTableData((prev) => ({
-                            ...prev,
-                            bumpers: prev.bumpers.map((b) =>
-                              b.id === selectedBumper.id ? { ...b, radius: r } : b,
-                            ),
-                          }));
-                        }}
-                        className="mt-3 w-full accent-amber-500"
-                      />
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      {(selectedBumper.shape ?? 'round') !== 'round' && (
+                        <div>
+                          <label className="block text-slate-300">
+                            Rotation (
+                            {Math.round(((selectedBumper.angle ?? 0) * 180) / Math.PI)}°)
+                          </label>
+                          <input
+                            type="range"
+                            min={-3.14}
+                            max={3.14}
+                            step={0.05}
+                            value={selectedBumper.angle ?? 0}
+                            onChange={(e) => {
+                              const ang = Number(e.target.value);
+                              updateTableData((prev) => ({
+                                ...prev,
+                                bumpers: prev.bumpers.map((b) =>
+                                  b.id === selectedBumper.id ? { ...b, angle: ang } : b,
+                                ),
+                              }));
+                            }}
+                            className="mt-2 w-full accent-amber-500"
+                          />
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="block text-slate-300">
+                          Force de rebond (
+                          {selectedBumper.bounceForce ??
+                            ((selectedBumper.shape ?? 'round') === 'slingshot' ? 560 : 460)}
+                          )
+                        </label>
+                        <input
+                          type="range"
+                          min={320}
+                          max={760}
+                          step={20}
+                          value={
+                            selectedBumper.bounceForce ??
+                            ((selectedBumper.shape ?? 'round') === 'slingshot' ? 560 : 460)
+                          }
+                          onChange={(e) => {
+                            const f = Number(e.target.value);
+                            updateTableData((prev) => ({
+                              ...prev,
+                              bumpers: prev.bumpers.map((b) =>
+                                b.id === selectedBumper.id ? { ...b, bounceForce: f } : b,
+                              ),
+                            }));
+                          }}
+                          className="mt-2 w-full accent-amber-500"
+                        />
+                      </div>
                     </div>
+
+                    <ElementActivationPanel
+                      elementId={selectedBumper.id}
+                      activation={selectedBumper.activation}
+                      ruleOptions={ruleOptions}
+                      ruleOptionById={ruleOptionById}
+                      sequences={rules.sequences}
+                      onChange={(nextAct) =>
+                        updateTableData((prev) => ({
+                          ...prev,
+                          bumpers: prev.bumpers.map((b) =>
+                            b.id === selectedBumper.id ? { ...b, activation: nextAct } : b,
+                          ),
+                        }))
+                      }
+                    />
                   </div>
                 )}
 
                 {selectedTarget && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
-                    <div>
-                      <label className="block text-slate-300">Nom / Repère</label>
-                      <input
-                        type="text"
-                        maxLength={5}
-                        value={selectedTarget.label ?? ''}
-                        onChange={(e) => {
-                          const lbl = e.target.value;
-                          updateTableData((prev) => ({
-                            ...prev,
-                            targets: prev.targets.map((t) =>
-                              t.id === selectedTarget.id ? { ...t, label: lbl } : t,
-                            ),
-                          }));
-                        }}
-                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
-                      />
+                  <div className="space-y-2 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                      <div>
+                        <label className="block text-slate-300">Nom / Repère</label>
+                        <input
+                          type="text"
+                          maxLength={5}
+                          value={selectedTarget.label ?? ''}
+                          onChange={(e) => {
+                            const lbl = e.target.value;
+                            updateTableData((prev) => ({
+                              ...prev,
+                              targets: prev.targets.map((t) =>
+                                t.id === selectedTarget.id ? { ...t, label: lbl } : t,
+                              ),
+                            }));
+                          }}
+                          className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-300">Points de cible</label>
+                        <input
+                          type="number"
+                          min={1000}
+                          step={50000}
+                          value={selectedTarget.points}
+                          onChange={(e) => {
+                            const val = Math.max(1000, Number(e.target.value) || 1000);
+                            updateTableData((prev) => ({
+                              ...prev,
+                              targets: prev.targets.map((t) =>
+                                t.id === selectedTarget.id ? { ...t, points: val } : t,
+                              ),
+                            }));
+                          }}
+                          className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono-num"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-300">
+                          Rotation ({Math.round((selectedTarget.angle * 180) / Math.PI)}°)
+                        </label>
+                        <input
+                          type="range"
+                          min={-3.14}
+                          max={3.14}
+                          step={0.05}
+                          value={selectedTarget.angle}
+                          onChange={(e) => {
+                            const ang = Number(e.target.value);
+                            updateTableData((prev) => ({
+                              ...prev,
+                              targets: prev.targets.map((t) =>
+                                t.id === selectedTarget.id ? { ...t, angle: ang } : t,
+                              ),
+                            }));
+                          }}
+                          className="mt-3 w-full accent-amber-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-300">Longueur ({selectedTarget.height}px)</label>
+                        <input
+                          type="range"
+                          min={22}
+                          max={54}
+                          step={2}
+                          value={selectedTarget.height}
+                          onChange={(e) => {
+                            const h = Number(e.target.value);
+                            updateTableData((prev) => ({
+                              ...prev,
+                              targets: prev.targets.map((t) =>
+                                t.id === selectedTarget.id ? { ...t, height: h } : t,
+                              ),
+                            }));
+                          }}
+                          className="mt-3 w-full accent-amber-500"
+                        />
+                      </div>
                     </div>
-                    <div>
-                      <label className="block text-slate-300">Points de cible</label>
-                      <input
-                        type="number"
-                        min={1000}
-                        step={50000}
-                        value={selectedTarget.points}
-                        onChange={(e) => {
-                          const val = Math.max(1000, Number(e.target.value) || 1000);
-                          updateTableData((prev) => ({
-                            ...prev,
-                            targets: prev.targets.map((t) =>
-                              t.id === selectedTarget.id ? { ...t, points: val } : t,
-                            ),
-                          }));
-                        }}
-                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono-num"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-slate-300">
-                        Rotation ({Math.round((selectedTarget.angle * 180) / Math.PI)}°)
-                      </label>
-                      <input
-                        type="range"
-                        min={-3.14}
-                        max={3.14}
-                        step={0.05}
-                        value={selectedTarget.angle}
-                        onChange={(e) => {
-                          const ang = Number(e.target.value);
-                          updateTableData((prev) => ({
-                            ...prev,
-                            targets: prev.targets.map((t) =>
-                              t.id === selectedTarget.id ? { ...t, angle: ang } : t,
-                            ),
-                          }));
-                        }}
-                        className="mt-3 w-full accent-amber-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-slate-300">Longueur ({selectedTarget.height}px)</label>
-                      <input
-                        type="range"
-                        min={22}
-                        max={54}
-                        step={2}
-                        value={selectedTarget.height}
-                        onChange={(e) => {
-                          const h = Number(e.target.value);
-                          updateTableData((prev) => ({
-                            ...prev,
-                            targets: prev.targets.map((t) =>
-                              t.id === selectedTarget.id ? { ...t, height: h } : t,
-                            ),
-                          }));
-                        }}
-                        className="mt-3 w-full accent-amber-500"
-                      />
-                    </div>
+
+                    <ElementActivationPanel
+                      elementId={selectedTarget.id}
+                      activation={selectedTarget.activation}
+                      ruleOptions={ruleOptions}
+                      ruleOptionById={ruleOptionById}
+                      sequences={rules.sequences}
+                      onChange={(nextAct) =>
+                        updateTableData((prev) => ({
+                          ...prev,
+                          targets: prev.targets.map((t) =>
+                            t.id === selectedTarget.id ? { ...t, activation: nextAct } : t,
+                          ),
+                        }))
+                      }
+                    />
                   </div>
                 )}
 
                 {selectedLane && (
-                  <div className="grid grid-cols-2 gap-4 text-xs">
-                    <div>
-                      <label className="block text-slate-300">Points du couloir</label>
-                      <input
-                        type="number"
-                        min={1000}
-                        step={100000}
-                        value={selectedLane.points}
-                        onChange={(e) => {
-                          const val = Math.max(1000, Number(e.target.value) || 1000);
-                          updateTableData((prev) => ({
-                            ...prev,
-                            lanes: prev.lanes.map((l) =>
-                              l.id === selectedLane.id ? { ...l, points: val } : l,
-                            ),
-                          }));
-                        }}
-                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono-num"
-                      />
+                  <div className="space-y-2 text-xs">
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-slate-300">Points du couloir</label>
+                        <input
+                          type="number"
+                          min={1000}
+                          step={100000}
+                          value={selectedLane.points}
+                          onChange={(e) => {
+                            const val = Math.max(1000, Number(e.target.value) || 1000);
+                            updateTableData((prev) => ({
+                              ...prev,
+                              lanes: prev.lanes.map((l) =>
+                                l.id === selectedLane.id ? { ...l, points: val } : l,
+                              ),
+                            }));
+                          }}
+                          className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono-num"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-300">Lettre / Repère</label>
+                        <input
+                          type="text"
+                          maxLength={4}
+                          value={selectedLane.label}
+                          onChange={(e) => {
+                            const lbl = e.target.value;
+                            updateTableData((prev) => ({
+                              ...prev,
+                              lanes: prev.lanes.map((l) =>
+                                l.id === selectedLane.id ? { ...l, label: lbl } : l,
+                              ),
+                            }));
+                          }}
+                          className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                        />
+                      </div>
                     </div>
-                    <div>
-                      <label className="block text-slate-300">Lettre / Repère</label>
-                      <input
-                        type="text"
-                        maxLength={4}
-                        value={selectedLane.label}
-                        onChange={(e) => {
-                          const lbl = e.target.value;
-                          updateTableData((prev) => ({
-                            ...prev,
-                            lanes: prev.lanes.map((l) =>
-                              l.id === selectedLane.id ? { ...l, label: lbl } : l,
-                            ),
-                          }));
-                        }}
-                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
-                      />
-                    </div>
+
+                    <ElementActivationPanel
+                      elementId={selectedLane.id}
+                      activation={selectedLane.activation}
+                      ruleOptions={ruleOptions}
+                      ruleOptionById={ruleOptionById}
+                      sequences={rules.sequences}
+                      onChange={(nextAct) =>
+                        updateTableData((prev) => ({
+                          ...prev,
+                          lanes: prev.lanes.map((l) =>
+                            l.id === selectedLane.id ? { ...l, activation: nextAct } : l,
+                          ),
+                        }))
+                      }
+                    />
                   </div>
                 )}
 
@@ -1352,168 +1724,220 @@ export function TableEditor({
                         Ou glissez directement SORTIE et COURBE sur le plateau.
                       </span>
                     </div>
+
+                    <ElementActivationPanel
+                      elementId={selectedRamp.id}
+                      activation={selectedRamp.activation}
+                      ruleOptions={ruleOptions}
+                      ruleOptionById={ruleOptionById}
+                      sequences={rules.sequences}
+                      onChange={(nextAct) =>
+                        updateTableData((prev) => ({
+                          ...prev,
+                          ramps: (prev.ramps ?? []).map((r) =>
+                            r.id === selectedRamp.id ? { ...r, activation: nextAct } : r,
+                          ),
+                        }))
+                      }
+                    />
                   </div>
                 )}
 
                 {selectedSpinner && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-                    <div>
-                      <label className="block text-slate-300">Nom du moulinet</label>
-                      <input
-                        type="text"
-                        maxLength={6}
-                        value={selectedSpinner.label}
-                        onChange={(e) => {
-                          const lbl = e.target.value;
-                          updateTableData((prev) => ({
-                            ...prev,
-                            spinners: (prev.spinners ?? []).map((sp) =>
-                              sp.id === selectedSpinner.id ? { ...sp, label: lbl } : sp,
-                            ),
-                          }));
-                        }}
-                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
-                      />
+                  <div className="space-y-2 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-slate-300">Nom du moulinet</label>
+                        <input
+                          type="text"
+                          maxLength={6}
+                          value={selectedSpinner.label}
+                          onChange={(e) => {
+                            const lbl = e.target.value;
+                            updateTableData((prev) => ({
+                              ...prev,
+                              spinners: (prev.spinners ?? []).map((sp) =>
+                                sp.id === selectedSpinner.id ? { ...sp, label: lbl } : sp,
+                              ),
+                            }));
+                          }}
+                          className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-300">Points / demi-tour</label>
+                        <input
+                          type="number"
+                          min={1000}
+                          step={25000}
+                          value={selectedSpinner.pointsPerSpin}
+                          onChange={(e) => {
+                            const val = Math.max(1000, Number(e.target.value) || 1000);
+                            updateTableData((prev) => ({
+                              ...prev,
+                              spinners: (prev.spinners ?? []).map((sp) =>
+                                sp.id === selectedSpinner.id ? { ...sp, pointsPerSpin: val } : sp,
+                              ),
+                            }));
+                          }}
+                          className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono-num"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-300">
+                          Orientation ({Math.round((selectedSpinner.angle * 180) / Math.PI)}°)
+                        </label>
+                        <input
+                          type="range"
+                          min={-3.14}
+                          max={3.14}
+                          step={0.05}
+                          value={selectedSpinner.angle}
+                          onChange={(e) => {
+                            const ang = Number(e.target.value);
+                            updateTableData((prev) => ({
+                              ...prev,
+                              spinners: (prev.spinners ?? []).map((sp) =>
+                                sp.id === selectedSpinner.id ? { ...sp, angle: ang } : sp,
+                              ),
+                            }));
+                          }}
+                          className="mt-3 w-full accent-amber-500"
+                        />
+                      </div>
                     </div>
-                    <div>
-                      <label className="block text-slate-300">Points / demi-tour</label>
-                      <input
-                        type="number"
-                        min={1000}
-                        step={25000}
-                        value={selectedSpinner.pointsPerSpin}
-                        onChange={(e) => {
-                          const val = Math.max(1000, Number(e.target.value) || 1000);
-                          updateTableData((prev) => ({
-                            ...prev,
-                            spinners: (prev.spinners ?? []).map((sp) =>
-                              sp.id === selectedSpinner.id ? { ...sp, pointsPerSpin: val } : sp,
-                            ),
-                          }));
-                        }}
-                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono-num"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-slate-300">
-                        Orientation ({Math.round((selectedSpinner.angle * 180) / Math.PI)}°)
-                      </label>
-                      <input
-                        type="range"
-                        min={-3.14}
-                        max={3.14}
-                        step={0.05}
-                        value={selectedSpinner.angle}
-                        onChange={(e) => {
-                          const ang = Number(e.target.value);
-                          updateTableData((prev) => ({
-                            ...prev,
-                            spinners: (prev.spinners ?? []).map((sp) =>
-                              sp.id === selectedSpinner.id ? { ...sp, angle: ang } : sp,
-                            ),
-                          }));
-                        }}
-                        className="mt-3 w-full accent-amber-500"
-                      />
-                    </div>
+
+                    <ElementActivationPanel
+                      elementId={selectedSpinner.id}
+                      activation={selectedSpinner.activation}
+                      ruleOptions={ruleOptions}
+                      ruleOptionById={ruleOptionById}
+                      sequences={rules.sequences}
+                      onChange={(nextAct) =>
+                        updateTableData((prev) => ({
+                          ...prev,
+                          spinners: (prev.spinners ?? []).map((sp) =>
+                            sp.id === selectedSpinner.id ? { ...sp, activation: nextAct } : sp,
+                          ),
+                        }))
+                      }
+                    />
                   </div>
                 )}
 
                 {selectedScoop && scoopMetrics && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
-                    <div>
-                      <label className="block text-slate-300">Nom du Trou Lock</label>
-                      <input
-                        type="text"
-                        maxLength={6}
-                        value={selectedScoop.label}
-                        onChange={(e) => {
-                          const lbl = e.target.value;
-                          updateTableData((prev) => ({
-                            ...prev,
-                            scoops: (prev.scoops ?? []).map((sc) =>
-                              sc.id === selectedScoop.id ? { ...sc, label: lbl } : sc,
-                            ),
-                          }));
-                        }}
-                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
-                      />
+                  <div className="space-y-2 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                      <div>
+                        <label className="block text-slate-300">Nom du Trou Lock</label>
+                        <input
+                          type="text"
+                          maxLength={6}
+                          value={selectedScoop.label}
+                          onChange={(e) => {
+                            const lbl = e.target.value;
+                            updateTableData((prev) => ({
+                              ...prev,
+                              scoops: (prev.scoops ?? []).map((sc) =>
+                                sc.id === selectedScoop.id ? { ...sc, label: lbl } : sc,
+                              ),
+                            }));
+                          }}
+                          className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-300">Points de capture</label>
+                        <input
+                          type="number"
+                          min={1000}
+                          step={100000}
+                          value={selectedScoop.points}
+                          onChange={(e) => {
+                            const val = Math.max(1000, Number(e.target.value) || 1000);
+                            updateTableData((prev) => ({
+                              ...prev,
+                              scoops: (prev.scoops ?? []).map((sc) =>
+                                sc.id === selectedScoop.id ? { ...sc, points: val } : sc,
+                              ),
+                            }));
+                          }}
+                          className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono-num"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-300">
+                          Angle d’éjection ({scoopMetrics.angleDeg}°)
+                        </label>
+                        <input
+                          type="range"
+                          min={0}
+                          max={355}
+                          step={5}
+                          value={scoopMetrics.angleDeg}
+                          onChange={(e) => {
+                            const rad = (Number(e.target.value) * Math.PI) / 180;
+                            const force = scoopMetrics.force;
+                            updateTableData((prev) => ({
+                              ...prev,
+                              scoops: (prev.scoops ?? []).map((sc) =>
+                                sc.id === selectedScoop.id
+                                  ? {
+                                      ...sc,
+                                      ejectVx: Math.round(Math.cos(rad) * force),
+                                      ejectVy: Math.round(Math.sin(rad) * force),
+                                    }
+                                  : sc,
+                              ),
+                            }));
+                          }}
+                          className="mt-3 w-full accent-amber-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-300">Force ({scoopMetrics.force})</label>
+                        <input
+                          type="range"
+                          min={160}
+                          max={480}
+                          step={15}
+                          value={scoopMetrics.force}
+                          onChange={(e) => {
+                            const rad = (scoopMetrics.angleDeg * Math.PI) / 180;
+                            const force = Number(e.target.value);
+                            updateTableData((prev) => ({
+                              ...prev,
+                              scoops: (prev.scoops ?? []).map((sc) =>
+                                sc.id === selectedScoop.id
+                                  ? {
+                                      ...sc,
+                                      ejectVx: Math.round(Math.cos(rad) * force),
+                                      ejectVy: Math.round(Math.sin(rad) * force),
+                                    }
+                                  : sc,
+                              ),
+                            }));
+                          }}
+                          className="mt-3 w-full accent-amber-500"
+                        />
+                      </div>
                     </div>
-                    <div>
-                      <label className="block text-slate-300">Points de capture</label>
-                      <input
-                        type="number"
-                        min={1000}
-                        step={100000}
-                        value={selectedScoop.points}
-                        onChange={(e) => {
-                          const val = Math.max(1000, Number(e.target.value) || 1000);
-                          updateTableData((prev) => ({
-                            ...prev,
-                            scoops: (prev.scoops ?? []).map((sc) =>
-                              sc.id === selectedScoop.id ? { ...sc, points: val } : sc,
-                            ),
-                          }));
-                        }}
-                        className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono-num"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-slate-300">
-                        Angle d’éjection ({scoopMetrics.angleDeg}°)
-                      </label>
-                      <input
-                        type="range"
-                        min={0}
-                        max={355}
-                        step={5}
-                        value={scoopMetrics.angleDeg}
-                        onChange={(e) => {
-                          const rad = (Number(e.target.value) * Math.PI) / 180;
-                          const force = scoopMetrics.force;
-                          updateTableData((prev) => ({
-                            ...prev,
-                            scoops: (prev.scoops ?? []).map((sc) =>
-                              sc.id === selectedScoop.id
-                                ? {
-                                    ...sc,
-                                    ejectVx: Math.round(Math.cos(rad) * force),
-                                    ejectVy: Math.round(Math.sin(rad) * force),
-                                  }
-                                : sc,
-                            ),
-                          }));
-                        }}
-                        className="mt-3 w-full accent-amber-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-slate-300">Force ({scoopMetrics.force})</label>
-                      <input
-                        type="range"
-                        min={160}
-                        max={480}
-                        step={15}
-                        value={scoopMetrics.force}
-                        onChange={(e) => {
-                          const rad = (scoopMetrics.angleDeg * Math.PI) / 180;
-                          const force = Number(e.target.value);
-                          updateTableData((prev) => ({
-                            ...prev,
-                            scoops: (prev.scoops ?? []).map((sc) =>
-                              sc.id === selectedScoop.id
-                                ? {
-                                    ...sc,
-                                    ejectVx: Math.round(Math.cos(rad) * force),
-                                    ejectVy: Math.round(Math.sin(rad) * force),
-                                  }
-                                : sc,
-                            ),
-                          }));
-                        }}
-                        className="mt-3 w-full accent-amber-500"
-                      />
-                    </div>
+
+                    <ElementActivationPanel
+                      elementId={selectedScoop.id}
+                      activation={selectedScoop.activation}
+                      ruleOptions={ruleOptions}
+                      ruleOptionById={ruleOptionById}
+                      sequences={rules.sequences}
+                      onChange={(nextAct) =>
+                        updateTableData((prev) => ({
+                          ...prev,
+                          scoops: (prev.scoops ?? []).map((sc) =>
+                            sc.id === selectedScoop.id ? { ...sc, activation: nextAct } : sc,
+                          ),
+                        }))
+                      }
+                    />
                   </div>
                 )}
 
@@ -2339,17 +2763,26 @@ export function TableEditor({
                                 rules: {
                                   ...prev.rules!,
                                   sequences: prev.rules!.sequences.map((item) =>
-                                    item.id === seq.id ? { ...item, rewardType: rt } : item,
+                                    item.id === seq.id
+                                      ? {
+                                          ...item,
+                                          rewardType: rt,
+                                          durationSeconds:
+                                            item.durationSeconds ?? (rt === 'ball_saver' ? 10 : 15),
+                                          powerFactor:
+                                            item.powerFactor ?? (rt === 'bumper_surge' ? 3 : 2),
+                                        }
+                                      : item,
                                   ),
                                 },
                               }));
                             }}
                             className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-white"
                           >
-                            <option value="bumper_surge">Supercharge Bumpers 3x (15s)</option>
-                            <option value="double_scoring">Frénésie Double Score (15s)</option>
+                            <option value="bumper_surge">Supercharge Bumpers</option>
+                            <option value="double_scoring">Frénésie Multiplicateur Score</option>
                             <option value="kickback">Allumer Kickback Outlane</option>
-                            <option value="ball_saver">Sauve-Bille prolongé (+10s)</option>
+                            <option value="ball_saver">Sauve-Bille prolongé</option>
                             <option value="points_multiplier">Points + Multiplicateur</option>
                             <option value="multiball">Déclencher Multibille</option>
                           </select>
@@ -2400,6 +2833,123 @@ export function TableEditor({
                             <span>Dans l’ordre exact</span>
                           </label>
                         </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                        <div>
+                          <label className="block text-slate-400">
+                            +Multiplicateur plateau (+{seq.multiplierGain}x)
+                          </label>
+                          <input
+                            type="range"
+                            min={0}
+                            max={5}
+                            step={1}
+                            value={seq.multiplierGain}
+                            onChange={(e) => {
+                              const mg = Number(e.target.value);
+                              updateTableData((prev) => ({
+                                ...prev,
+                                rules: {
+                                  ...prev.rules!,
+                                  sequences: prev.rules!.sequences.map((item) =>
+                                    item.id === seq.id ? { ...item, multiplierGain: mg } : item,
+                                  ),
+                                },
+                              }));
+                            }}
+                            className="mt-2 w-full accent-sky-400"
+                          />
+                        </div>
+
+                        {(seq.rewardType === 'bumper_surge' ||
+                          seq.rewardType === 'double_scoring' ||
+                          seq.rewardType === 'ball_saver') && (
+                          <div>
+                            <label className="block text-slate-400">
+                              Durée (
+                              {seq.durationSeconds ?? (seq.rewardType === 'ball_saver' ? 10 : 15)}
+                              s)
+                            </label>
+                            <input
+                              type="range"
+                              min={3}
+                              max={60}
+                              step={1}
+                              value={
+                                seq.durationSeconds ?? (seq.rewardType === 'ball_saver' ? 10 : 15)
+                              }
+                              onChange={(e) => {
+                                const dur = Number(e.target.value);
+                                updateTableData((prev) => ({
+                                  ...prev,
+                                  rules: {
+                                    ...prev.rules!,
+                                    sequences: prev.rules!.sequences.map((item) =>
+                                      item.id === seq.id ? { ...item, durationSeconds: dur } : item,
+                                    ),
+                                  },
+                                }));
+                              }}
+                              className="mt-2 w-full accent-amber-500"
+                            />
+                          </div>
+                        )}
+
+                        {(seq.rewardType === 'bumper_surge' ||
+                          seq.rewardType === 'double_scoring') && (
+                          <div>
+                            <label className="block text-slate-400">
+                              Multiplicateur du pouvoir (
+                              {seq.powerFactor ?? (seq.rewardType === 'bumper_surge' ? 3 : 2)}x)
+                            </label>
+                            <input
+                              type="range"
+                              min={2}
+                              max={seq.rewardType === 'bumper_surge' ? 8 : 5}
+                              step={1}
+                              value={seq.powerFactor ?? (seq.rewardType === 'bumper_surge' ? 3 : 2)}
+                              onChange={(e) => {
+                                const pf = Number(e.target.value);
+                                updateTableData((prev) => ({
+                                  ...prev,
+                                  rules: {
+                                    ...prev.rules!,
+                                    sequences: prev.rules!.sequences.map((item) =>
+                                      item.id === seq.id ? { ...item, powerFactor: pf } : item,
+                                    ),
+                                  },
+                                }));
+                              }}
+                              className="mt-2 w-full accent-amber-500"
+                            />
+                          </div>
+                        )}
+
+                        {seq.rewardType === 'multiball' && (
+                          <div>
+                            <label className="block text-slate-400">Nombre de billes</label>
+                            <select
+                              value={seq.multiballCount ?? rules.multiball.ballCount}
+                              onChange={(e) => {
+                                const cnt = Number(e.target.value) as 2 | 3;
+                                updateTableData((prev) => ({
+                                  ...prev,
+                                  rules: {
+                                    ...prev.rules!,
+                                    sequences: prev.rules!.sequences.map((item) =>
+                                      item.id === seq.id ? { ...item, multiballCount: cnt } : item,
+                                    ),
+                                  },
+                                }));
+                              }}
+                              className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white"
+                            >
+                              <option value={2}>2 billes</option>
+                              <option value={3}>3 billes</option>
+                            </select>
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex flex-wrap gap-1.5">

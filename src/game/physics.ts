@@ -2,8 +2,10 @@ import {
   PLAYFIELD_HEIGHT,
   PLAYFIELD_WIDTH,
   getAllRuleTargetOptions,
+  getBumperPolygonVertices,
   getRampControlPoint,
   normalizeTableData,
+  type ElementActivationRule,
   type PinballRulesConfig,
   type PinballTableData,
 } from '../shared/tableTypes';
@@ -162,7 +164,12 @@ export interface PinballSimulation {
   kickbackLit: boolean;
   ballSaverTimer: number;
   bumperSurgeTimer: number;
+  bumperSurgeFactor: number;
   doubleScoringTimer: number;
+  doubleScoringFactor: number;
+  elementActivationTimers: Record<string, number>;
+  elementActivationProgress: Record<string, string[]>;
+  lockedCalloutCooldown: number;
   skillShotLaneId: string | null;
   skillShotTimer: number;
   nudgeCooldown: number;
@@ -214,7 +221,59 @@ const UPPER_RIGHT_REST_ANGLE = Math.PI - 0.52;
 const UPPER_RIGHT_ACTIVE_ANGLE = Math.PI + 0.52;
 
 function getEffectiveScoreFactor(sim: PinballSimulation): number {
-  return sim.multiplier * (sim.doubleScoringTimer > 0 ? 2 : 1);
+  return sim.multiplier * (sim.doubleScoringTimer > 0 ? sim.doubleScoringFactor : 1);
+}
+
+export function isElementActivated(
+  sim: PinballSimulation,
+  elementId: string,
+  activation?: ElementActivationRule,
+): boolean {
+  if (!activation?.enabled) return true;
+  return (sim.elementActivationTimers[elementId] ?? 0) > 0;
+}
+
+interface ActivatableElementRef {
+  id: string;
+  label: string;
+  x: number;
+  y: number;
+  activation: ElementActivationRule;
+}
+
+function getAllActivatableElements(table: PinballTableData): ActivatableElementRef[] {
+  const list: ActivatableElementRef[] = [];
+  for (const b of table.bumpers) {
+    if (b.activation?.enabled) {
+      list.push({ id: b.id, label: b.label || 'Bumper', x: b.x, y: b.y, activation: b.activation });
+    }
+  }
+  for (const t of table.targets) {
+    if (t.activation?.enabled) {
+      list.push({ id: t.id, label: t.label || 'Cible', x: t.x, y: t.y, activation: t.activation });
+    }
+  }
+  for (const l of table.lanes) {
+    if (l.activation?.enabled) {
+      list.push({ id: l.id, label: l.label || 'Couloir', x: l.x, y: l.y, activation: l.activation });
+    }
+  }
+  for (const r of table.ramps ?? []) {
+    if (r.activation?.enabled) {
+      list.push({ id: r.id, label: r.label || 'Rampe', x: r.x, y: r.y, activation: r.activation });
+    }
+  }
+  for (const sp of table.spinners ?? []) {
+    if (sp.activation?.enabled) {
+      list.push({ id: sp.id, label: sp.label || 'Moulinet', x: sp.x, y: sp.y, activation: sp.activation });
+    }
+  }
+  for (const sc of table.scoops ?? []) {
+    if (sc.activation?.enabled) {
+      list.push({ id: sc.id, label: sc.label || 'Trou Lock', x: sc.x, y: sc.y, activation: sc.activation });
+    }
+  }
+  return list;
 }
 
 function buildCabinetSegments(table: PinballTableData) {
@@ -409,7 +468,12 @@ export function createPinballSimulation(rawTable: PinballTableData): PinballSimu
     kickbackLit: table.outlaneConfig?.leftKickbackDefault ?? false,
     ballSaverTimer: 0,
     bumperSurgeTimer: 0,
+    bumperSurgeFactor: 3,
     doubleScoringTimer: 0,
+    doubleScoringFactor: 2,
+    elementActivationTimers: {},
+    elementActivationProgress: {},
+    lockedCalloutCooldown: 0,
     skillShotLaneId: pickSkillShotLaneId(table),
     skillShotTimer: 0,
     nudgeCooldown: 0,
@@ -690,6 +754,7 @@ export function registerElementHit(
   const scoreFactor = getEffectiveScoreFactor(sim);
 
   // 1. Progression de la Séquence active & activation des Pouvoirs
+  const completedSequenceIds: string[] = [];
   const seq = sim.rules.sequences[sim.sequenceIndex];
   if (seq && seq.elementIds.length > 0) {
     let advanced = false;
@@ -706,29 +771,59 @@ export function registerElementHit(
 
     if (advanced) {
       if (sim.sequenceCompletedIds.length >= seq.elementIds.length) {
+        completedSequenceIds.push(seq.id);
         const rewardPts = seq.bonusPoints * scoreFactor;
         sim.score += rewardPts;
         if (seq.multiplierGain > 0) {
           sim.multiplier = Math.min(MAX_MULTIPLIER, sim.multiplier + seq.multiplierGain);
         }
 
+        const customDuration = Math.max(
+          1,
+          seq.durationSeconds ?? (seq.rewardType === 'ball_saver' ? 10 : 15),
+        );
+        const customPowerFactor = Math.max(
+          2,
+          seq.powerFactor ?? (seq.rewardType === 'bumper_surge' ? 3 : 2),
+        );
+
         if (seq.rewardType === 'kickback') {
           sim.kickbackLit = true;
           sim.pendingSounds.push('ballSave');
           spawnCallout(sim, hitX, hitY - 20, 'KICKBACK ALLUMÉ !', '#34D399');
         } else if (seq.rewardType === 'bumper_surge') {
-          sim.bumperSurgeTimer = Math.max(sim.bumperSurgeTimer, 15);
+          sim.bumperSurgeTimer = Math.max(sim.bumperSurgeTimer, customDuration);
+          sim.bumperSurgeFactor = customPowerFactor;
           sim.pendingSounds.push('bankClear');
           spawnParticles(sim, 222, 260, 20, '#38BDF8', 260);
-          spawnCallout(sim, hitX, hitY - 22, 'SUPERCHARGE BUMPERS 3x (15s) !', '#38BDF8');
+          spawnCallout(
+            sim,
+            hitX,
+            hitY - 22,
+            `SUPERCHARGE BUMPERS ${customPowerFactor}x (${customDuration}s) !`,
+            '#38BDF8',
+          );
         } else if (seq.rewardType === 'double_scoring') {
-          sim.doubleScoringTimer = Math.max(sim.doubleScoringTimer, 15);
+          sim.doubleScoringTimer = Math.max(sim.doubleScoringTimer, customDuration);
+          sim.doubleScoringFactor = customPowerFactor;
           sim.pendingSounds.push('bankClear');
-          spawnCallout(sim, hitX, hitY - 22, 'FRÉNÉSIE SCORE x2 (15s) !', '#F472B6');
+          spawnCallout(
+            sim,
+            hitX,
+            hitY - 22,
+            `FRÉNÉSIE SCORE x${customPowerFactor} (${customDuration}s) !`,
+            '#F472B6',
+          );
         } else if (seq.rewardType === 'ball_saver') {
-          sim.ballSaverTimer = Math.max(sim.ballSaverTimer, 10);
+          sim.ballSaverTimer = Math.max(sim.ballSaverTimer, customDuration);
           sim.pendingSounds.push('ballSave');
-          spawnCallout(sim, hitX, hitY - 22, 'SAUVE-BILLE PROLONGÉ (+10s) !', '#34D399');
+          spawnCallout(
+            sim,
+            hitX,
+            hitY - 22,
+            `SAUVE-BILLE PROLONGÉ (+${customDuration}s) !`,
+            '#34D399',
+          );
         } else {
           sim.pendingSounds.push('bankClear');
           spawnCallout(
@@ -751,7 +846,7 @@ export function registerElementHit(
         }
 
         if (shouldTriggerMultiball && !sim.multiballActive && sim.multiballCooldown <= 0) {
-          triggerMultiball(sim, sim.rules.multiball.ballCount);
+          triggerMultiball(sim, seq.multiballCount ?? sim.rules.multiball.ballCount);
         }
       } else {
         spawnCallout(
@@ -762,6 +857,55 @@ export function registerElementHit(
           '#38BDF8',
         );
       }
+    }
+  }
+
+  // 1b. Activation temporaire ou définitive (sur la bille) des objets verrouillés par séquence
+  for (const item of getAllActivatableElements(sim.table)) {
+    const act = item.activation;
+    if ((sim.elementActivationTimers[item.id] ?? 0) > 0) continue;
+
+    let unlockedNow = false;
+    if (act.triggerMode === 'sequence') {
+      if (act.sequenceId && completedSequenceIds.includes(act.sequenceId)) {
+        unlockedNow = true;
+      }
+    } else if (act.triggerElementIds.length > 0) {
+      const prog = [...(sim.elementActivationProgress[item.id] ?? [])];
+      let advancedAct = false;
+      if (act.ordered) {
+        if (act.triggerElementIds[prog.length] === elementId) {
+          prog.push(elementId);
+          advancedAct = true;
+        }
+      } else if (canProgressUnordered(act.triggerElementIds, prog, elementId)) {
+        prog.push(elementId);
+        advancedAct = true;
+      }
+      if (advancedAct) {
+        sim.elementActivationProgress[item.id] = prog;
+        if (prog.length >= act.triggerElementIds.length) {
+          unlockedNow = true;
+        } else {
+          spawnCallout(
+            sim,
+            hitX,
+            hitY - 36,
+            `${item.label} ${prog.length}/${act.triggerElementIds.length}`,
+            '#34D399',
+          );
+        }
+      }
+    }
+
+    if (unlockedNow) {
+      const dur = act.durationSeconds > 0 ? act.durationSeconds : Number.POSITIVE_INFINITY;
+      sim.elementActivationTimers[item.id] = dur;
+      sim.elementActivationProgress[item.id] = [];
+      sim.pendingSounds.push('bankClear');
+      spawnParticles(sim, item.x, item.y, 14, '#34D399', 220);
+      const durLabel = Number.isFinite(dur) ? `${dur}s` : 'BILLE';
+      spawnCallout(sim, item.x, item.y - 20, `${item.label} ACTIVÉ (${durLabel}) !`, '#34D399');
     }
   }
 
@@ -835,7 +979,12 @@ function resetBallToPlunger(sim: PinballSimulation) {
   sim.nudgeHeat = 0;
   sim.ballSaverTimer = 0;
   sim.bumperSurgeTimer = 0;
+  sim.bumperSurgeFactor = 3;
   sim.doubleScoringTimer = 0;
+  sim.doubleScoringFactor = 2;
+  sim.elementActivationTimers = {};
+  sim.elementActivationProgress = {};
+  sim.lockedCalloutCooldown = 0;
   sim.skillShotLaneId = pickSkillShotLaneId(sim.table);
   sim.skillShotTimer = 0;
   for (const l of sim.lanes) {
@@ -899,6 +1048,89 @@ function collideBallWithSegment(
   }
 
   return { hit: false, nx, ny, cx, cy };
+}
+
+function pointInPolygon(px: number, py: number, vertices: Array<{ x: number; y: number }>): boolean {
+  let inside = false;
+  for (let i = 0, j = vertices.length - 1; i < vertices.length; j = i++) {
+    const xi = vertices[i].x;
+    const yi = vertices[i].y;
+    const xj = vertices[j].x;
+    const yj = vertices[j].y;
+    const intersect = yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function collideBallWithPolygonBumper(
+  ball: PinballBall,
+  vertices: Array<{ x: number; y: number }>,
+): { hit: boolean; nx: number; ny: number; cx: number; cy: number } {
+  if (vertices.length < 3) return { hit: false, nx: 0, ny: 0, cx: 0, cy: 0 };
+
+  let minDistSq = Infinity;
+  let bestCx = ball.x;
+  let bestCy = ball.y;
+  let bestDx = 1;
+  let bestDy = 0;
+
+  let centX = 0;
+  let centY = 0;
+  for (const v of vertices) {
+    centX += v.x;
+    centY += v.y;
+  }
+  centX /= vertices.length;
+  centY /= vertices.length;
+
+  for (let i = 0; i < vertices.length; i++) {
+    const a = vertices[i];
+    const b = vertices[(i + 1) % vertices.length];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const lenSq = dx * dx + dy * dy || 1;
+    let t = ((ball.x - a.x) * dx + (ball.y - a.y) * dy) / lenSq;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+
+    const cx = a.x + t * dx;
+    const cy = a.y + t * dy;
+    const distSq = (ball.x - cx) * (ball.x - cx) + (ball.y - cy) * (ball.y - cy);
+    if (distSq < minDistSq) {
+      minDistSq = distSq;
+      bestCx = cx;
+      bestCy = cy;
+      bestDx = dx;
+      bestDy = dy;
+    }
+  }
+
+  const inside = pointInPolygon(ball.x, ball.y, vertices);
+  const r = ball.radius;
+  if (!inside && minDistSq >= r * r) {
+    return { hit: false, nx: 0, ny: 0, cx: bestCx, cy: bestCy };
+  }
+
+  let nx = 0;
+  let ny = 0;
+  if (inside || minDistSq < 1e-8) {
+    const edgeLen = Math.hypot(bestDx, bestDy) || 1;
+    nx = -bestDy / edgeLen;
+    ny = bestDx / edgeLen;
+    if (nx * (bestCx - centX) + ny * (bestCy - centY) < 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+  } else {
+    const d = Math.sqrt(minDistSq);
+    nx = (ball.x - bestCx) / d;
+    ny = (ball.y - bestCy) / d;
+  }
+
+  ball.x = bestCx + nx * (r + 0.6);
+  ball.y = bestCy + ny * (r + 0.6);
+  return { hit: true, nx, ny, cx: bestCx, cy: bestCy };
 }
 
 function collideBallWithPost(
@@ -1050,6 +1282,18 @@ export function stepPinballSimulation(
   sim.jackpotCooldown = Math.max(0, sim.jackpotCooldown - dt);
   sim.bumperSurgeTimer = Math.max(0, sim.bumperSurgeTimer - dt);
   sim.doubleScoringTimer = Math.max(0, sim.doubleScoringTimer - dt);
+  sim.lockedCalloutCooldown = Math.max(0, sim.lockedCalloutCooldown - dt);
+
+  for (const [elId, timer] of Object.entries(sim.elementActivationTimers)) {
+    if (Number.isFinite(timer) && timer > 0) {
+      const next = Math.max(0, timer - dt);
+      if (next <= 0) {
+        delete sim.elementActivationTimers[elId];
+      } else {
+        sim.elementActivationTimers[elId] = next;
+      }
+    }
+  }
 
   if (sim.skillShotTimer > 0) {
     sim.skillShotTimer = Math.max(0, sim.skillShotTimer - dt);
@@ -1415,25 +1659,81 @@ export function stepPinballSimulation(
         collideBallWithFlipper(ball, uf.x, uf.y, uf.angle, uf.omega, uf.length, held);
       }
 
-      // Bumpers (avec bonus x3 si Supercharge Bumpers est actif)
-      const bumperBoost = sim.bumperSurgeTimer > 0 ? 3 : 1;
+      // Bumpers (Rond, Carré, Triangle, Slingshot — avec bonus configurable si Supercharge active)
+      const bumperBoost = sim.bumperSurgeTimer > 0 ? sim.bumperSurgeFactor : 1;
       for (let i = 0; i < sim.table.bumpers.length; i++) {
         const b = sim.table.bumpers[i];
         const rt = sim.bumpers[i];
-        const dx = ball.x - b.x;
-        const dy = ball.y - b.y;
-        const minD = b.radius + ball.radius;
-        const dSq = dx * dx + dy * dy;
-        if (dSq < minD * minD && dSq > 1e-7) {
-          const d = Math.sqrt(dSq);
-          const nx = dx / d;
-          const ny = dy / d;
-          ball.x = b.x + nx * (minD + 0.6);
-          ball.y = b.y + ny * (minD + 0.6);
+        const shape = b.shape ?? 'round';
+        let hit = false;
+        let nx = 0;
+        let ny = 0;
+        let hitX = b.x;
+        let hitY = b.y;
 
-          const kickSpeed = Math.max(460, Math.min(760, Math.hypot(ball.vx, ball.vy) * 1.05 + 200));
-          ball.vx = nx * kickSpeed;
-          ball.vy = ny * kickSpeed;
+        if (shape === 'round') {
+          const dx = ball.x - b.x;
+          const dy = ball.y - b.y;
+          const minD = b.radius + ball.radius;
+          const dSq = dx * dx + dy * dy;
+          if (dSq < minD * minD && dSq > 1e-7) {
+            const d = Math.sqrt(dSq);
+            nx = dx / d;
+            ny = dy / d;
+            ball.x = b.x + nx * (minD + 0.6);
+            ball.y = b.y + ny * (minD + 0.6);
+            hitX = b.x + nx * b.radius;
+            hitY = b.y + ny * b.radius;
+            hit = true;
+          }
+        } else {
+          const poly = getBumperPolygonVertices(b);
+          const polyHit = collideBallWithPolygonBumper(ball, poly);
+          if (polyHit.hit) {
+            hit = true;
+            nx = polyHit.nx;
+            ny = polyHit.ny;
+            hitX = polyHit.cx;
+            hitY = polyHit.cy;
+          }
+        }
+
+        if (hit) {
+          const activated = isElementActivated(sim, b.id, b.activation);
+          if (!activated) {
+            const vn = ball.vx * nx + ball.vy * ny;
+            if (vn < 0) {
+              const j = -1.55 * vn;
+              ball.vx += nx * j;
+              ball.vy += ny * j;
+            }
+            if (sim.lockedCalloutCooldown <= 0) {
+              sim.lockedCalloutCooldown = 0.7;
+              spawnCallout(sim, b.x, b.y - b.radius, `${b.label || 'BUMPER'} VERROUILLÉ`, '#94A3B8');
+            }
+            continue;
+          }
+
+          const baseForce =
+            b.bounceForce && b.bounceForce > 0
+              ? b.bounceForce
+              : shape === 'slingshot'
+                ? 560
+                : 460;
+          const kickSpeed = Math.max(
+            baseForce,
+            Math.min(760, Math.hypot(ball.vx, ball.vy) * 1.05 + 200),
+          );
+          if (shape === 'round') {
+            ball.vx = nx * kickSpeed;
+            ball.vy = ny * kickSpeed;
+          } else {
+            const tx = -ny;
+            const ty = nx;
+            const vt = ball.vx * tx + ball.vy * ty;
+            ball.vx = nx * kickSpeed + tx * vt * 0.35;
+            ball.vy = ny * kickSpeed + ty * vt * 0.35;
+          }
 
           if (rt.flash < 0.7) {
             const pts = b.points * bumperBoost * getEffectiveScoreFactor(sim);
@@ -1441,11 +1741,11 @@ export function stepPinballSimulation(
             rt.flash = 1;
             sim.trauma = Math.min(0.4, sim.trauma + 0.12);
             sim.hitstopTimer = 0.015;
-            sim.pendingSounds.push('bumper');
+            sim.pendingSounds.push(shape === 'slingshot' ? 'slingshot' : 'bumper');
             spawnParticles(
               sim,
-              b.x + nx * b.radius,
-              b.y + ny * b.radius,
+              hitX,
+              hitY,
               10,
               bumperBoost > 1 ? '#38BDF8' : sim.table.theme.bumperColor,
               220,
@@ -1454,7 +1754,7 @@ export function stepPinballSimulation(
               sim,
               b.x,
               b.y - b.radius,
-              `${bumperBoost > 1 ? '3x ' : ''}+${pts.toLocaleString('fr-FR')}`,
+              `${bumperBoost > 1 ? `${bumperBoost}x ` : ''}+${pts.toLocaleString('fr-FR')}`,
               bumperBoost > 1 ? '#38BDF8' : '#FDE68A',
             );
             registerElementHit(sim, b.id, b.x, b.y - b.radius);
@@ -1507,8 +1807,24 @@ export function stepPinballSimulation(
         const x2 = t.x + cos * halfH;
         const y2 = t.y + sin * halfH;
 
-        const res = collideBallWithSegment(ball, x1, y1, x2, y2, 0.86, 85);
+        const activated = isElementActivated(sim, t.id, t.activation);
+        const res = collideBallWithSegment(
+          ball,
+          x1,
+          y1,
+          x2,
+          y2,
+          activated ? 0.86 : 0.55,
+          activated ? 85 : 0,
+        );
         if (res.hit) {
+          if (!activated) {
+            if (sim.lockedCalloutCooldown <= 0) {
+              sim.lockedCalloutCooldown = 0.7;
+              spawnCallout(sim, t.x, t.y - 14, `${t.label || 'CIBLE'} VERROUILLÉE`, '#94A3B8');
+            }
+            continue;
+          }
           rt.isDown = true;
           rt.flash = 1;
           const pts = t.points * getEffectiveScoreFactor(sim);
@@ -1541,6 +1857,7 @@ export function stepPinballSimulation(
         const lane = sim.table.lanes[i];
         const rt = sim.lanes[i];
         if (rt.cooldown > 0) continue;
+        if (!isElementActivated(sim, lane.id, lane.activation)) continue;
         if (Math.abs(ball.x - lane.x) <= lane.width / 2 && Math.abs(ball.y - lane.y) <= lane.height / 2) {
           rt.cooldown = 0.85;
           rt.lit = true;
@@ -1581,6 +1898,13 @@ export function stepPinballSimulation(
         if (!rt || rt.cooldown > 0) continue;
         const d = Math.hypot(ball.x - ramp.x, ball.y - ramp.y);
         if (d <= ramp.radius + ball.radius * 0.5 && ball.vy < 180) {
+          if (!isElementActivated(sim, ramp.id, ramp.activation)) {
+            if (sim.lockedCalloutCooldown <= 0) {
+              sim.lockedCalloutCooldown = 0.85;
+              spawnCallout(sim, ramp.x, ramp.y - 14, `${ramp.label} VERROUILLÉE`, '#94A3B8');
+            }
+            continue;
+          }
           rt.cooldown = 1.1;
           rt.flash = 1;
           ball.x = ramp.x;
@@ -1603,6 +1927,7 @@ export function stepPinballSimulation(
         const sp = spinnerConfigs[i];
         const rt = sim.spinners[i];
         if (!rt || rt.cooldown > 0) continue;
+        if (!isElementActivated(sim, sp.id, sp.activation)) continue;
         const d = Math.hypot(ball.x - sp.x, ball.y - sp.y);
         const speed = Math.hypot(ball.vx, ball.vy);
         if (d <= sp.width / 2 + ball.radius * 0.4 && speed > 90) {
@@ -1623,6 +1948,13 @@ export function stepPinballSimulation(
         if (!rt || rt.cooldown > 0) continue;
         const d = Math.hypot(ball.x - sc.x, ball.y - sc.y);
         if (d <= sc.radius + 2) {
+          if (!isElementActivated(sim, sc.id, sc.activation)) {
+            if (sim.lockedCalloutCooldown <= 0) {
+              sim.lockedCalloutCooldown = 0.85;
+              spawnCallout(sim, sc.x, sc.y - 16, `${sc.label} VERROUILLÉ`, '#94A3B8');
+            }
+            continue;
+          }
           rt.flash = 1;
           ball.x = sc.x;
           ball.y = sc.y;
