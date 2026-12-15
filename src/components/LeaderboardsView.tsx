@@ -116,7 +116,7 @@ export function LeaderboardsView({
             id="leaderboard-table-select"
             value={selectedTableId}
             onChange={(e) => setSelectedTableId(Number(e.target.value))}
-            className="rounded-lg border border-slate-700 bg-[#131823] px-3.5 py-2 text-sm text-slate-100 focus:outline-none focus:border-amber-500"
+            className="w-full sm:w-auto max-w-full rounded-lg border border-slate-700 bg-[#131823] px-3.5 py-2 text-sm text-slate-100 focus:outline-none focus:border-amber-500"
           >
             {tables.map((t) => (
               <option key={t.id} value={t.id}>
@@ -149,10 +149,10 @@ export function LeaderboardsView({
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-800 text-xs uppercase tracking-wider text-slate-400">
-                <th className="py-3.5 px-5">Rang</th>
-                <th className="py-3.5 px-5">Joueur</th>
-                <th className="py-3.5 px-5 text-right">Parties</th>
-                <th className="py-3.5 px-5 text-right">Cumul Records</th>
+                <th className="py-3.5 px-3 sm:px-5">Rang</th>
+                <th className="py-3.5 px-3 sm:px-5">Joueur</th>
+                <th className="py-3.5 px-3 sm:px-5 text-right">Parties</th>
+                <th className="py-3.5 px-3 sm:px-5 text-right">Cumul Records</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70 text-sm">
@@ -170,19 +170,19 @@ export function LeaderboardsView({
                       key={row.playerId}
                       className={isSelf ? 'bg-amber-500/10' : 'hover:bg-slate-800/30'}
                     >
-                      <td className="py-3.5 px-5 font-mono-num font-bold text-slate-300">
+                      <td className="py-3.5 px-3 sm:px-5 font-mono-num font-bold text-slate-300">
                         #{index + 1}
                       </td>
-                      <td className="py-3.5 px-5 font-semibold text-white">
+                      <td className="py-3.5 px-3 sm:px-5 font-semibold text-white">
                         {row.pseudo}
                         {isSelf && (
                           <span className="ml-2 text-xs font-normal text-amber-400">(Vous)</span>
                         )}
                       </td>
-                      <td className="py-3.5 px-5 text-right font-mono-num text-slate-300">
+                      <td className="py-3.5 px-3 sm:px-5 text-right font-mono-num text-slate-300">
                         {row.gamesPlayed}
                       </td>
-                      <td className="py-3.5 px-5 text-right font-mono-num font-bold text-amber-300">
+                      <td className="py-3.5 px-3 sm:px-5 text-right font-mono-num font-bold text-amber-300">
                         {formatScore(row.totalBestScore)}
                       </td>
                     </tr>
@@ -199,9 +199,9 @@ export function LeaderboardsView({
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-800 text-xs uppercase tracking-wider text-slate-400">
-                <th className="py-3.5 px-5">Rang</th>
-                <th className="py-3.5 px-5">Joueur</th>
-                <th className="py-3.5 px-5 text-right">Meilleur Score</th>
+                <th className="py-3.5 px-3 sm:px-5">Rang</th>
+                <th className="py-3.5 px-3 sm:px-5">Joueur</th>
+                <th className="py-3.5 px-3 sm:px-5 text-right">Meilleur Score</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70 text-sm">
@@ -219,16 +219,16 @@ export function LeaderboardsView({
                       key={row.playerId}
                       className={isSelf ? 'bg-amber-500/10' : 'hover:bg-slate-800/30'}
                     >
-                      <td className="py-3.5 px-5 font-mono-num font-bold text-slate-300">
+                      <td className="py-3.5 px-3 sm:px-5 font-mono-num font-bold text-slate-300">
                         #{index + 1}
                       </td>
-                      <td className="py-3.5 px-5 font-semibold text-white">
+                      <td className="py-3.5 px-3 sm:px-5 font-semibold text-white">
                         {row.pseudo}
                         {isSelf && (
                           <span className="ml-2 text-xs font-normal text-amber-400">(Vous)</span>
                         )}
                       </td>
-                      <td className="py-3.5 px-5 text-right font-mono-num font-bold text-amber-300">
+                      <td className="py-3.5 px-3 sm:px-5 text-right font-mono-num font-bold text-amber-300">
                         {formatScore(row.bestScore)}
                       </td>
                     </tr>
