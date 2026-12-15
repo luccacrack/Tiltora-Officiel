@@ -46,6 +46,7 @@ function getSupabaseServerClient(): SupabaseClient {
 export interface VerifiedSupabaseUser {
   uid: string;
   email: string;
+  emailVerified: boolean;
 }
 
 export async function verifySupabaseAccessToken(token: string): Promise<VerifiedSupabaseUser> {
@@ -57,5 +58,6 @@ export async function verifySupabaseAccessToken(token: string): Promise<Verified
   return {
     uid: data.user.id,
     email: data.user.email ?? '',
+    emailVerified: Boolean(data.user.email_confirmed_at),
   };
 }

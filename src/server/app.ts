@@ -89,7 +89,8 @@ export function createApiApp(): express.Express {
     try {
       const uid = req.user!.uid;
       const email = req.user!.email ?? '';
-      const profile = await syncPlayerAndCredits(uid, email);
+      const emailVerified = Boolean(req.user!.emailVerified);
+      const profile = await syncPlayerAndCredits(uid, email, { emailVerified });
       res.json({ profile });
     } catch (error) {
       sendError(res, error);
@@ -100,9 +101,10 @@ export function createApiApp(): express.Express {
     try {
       const uid = req.user!.uid;
       const email = req.user!.email ?? '';
-      await syncPlayerAndCredits(uid, email);
+      const emailVerified = Boolean(req.user!.emailVerified);
+      await syncPlayerAndCredits(uid, email, { emailVerified });
       const updated = await updatePlayerPseudo(uid, String(req.body?.pseudo ?? ''));
-      const profile = await syncPlayerAndCredits(uid, email);
+      const profile = await syncPlayerAndCredits(uid, email, { emailVerified });
       res.json({ profile, updatedPseudo: updated.pseudo });
     } catch (error) {
       sendError(res, error);
@@ -113,13 +115,14 @@ export function createApiApp(): express.Express {
     try {
       const uid = req.user!.uid;
       const email = req.user!.email ?? '';
+      const emailVerified = Boolean(req.user!.emailVerified);
       const tableId = Number(req.body?.tableId);
       const mode: RunMode = req.body?.mode === 'free' ? 'free' : 'ranked';
       if (!Number.isInteger(tableId) || tableId <= 0) {
         res.status(400).json({ error: 'Identifiant de table invalide.' });
         return;
       }
-      const result = await startRunForPlayer(uid, email, tableId, mode);
+      const result = await startRunForPlayer(uid, email, tableId, mode, { emailVerified });
       res.json(result);
     } catch (error) {
       sendError(res, error);
@@ -145,7 +148,10 @@ export function createApiApp(): express.Express {
     try {
       const uid = req.user!.uid;
       const email = req.user!.email ?? '';
-      const table = await createCommunityTableForPlayer(uid, email, req.body ?? {});
+      const emailVerified = Boolean(req.user!.emailVerified);
+      const table = await createCommunityTableForPlayer(uid, email, req.body ?? {}, {
+        emailVerified,
+      });
       res.status(201).json({ table });
     } catch (error) {
       sendError(res, error);
@@ -156,12 +162,15 @@ export function createApiApp(): express.Express {
     try {
       const uid = req.user!.uid;
       const email = req.user!.email ?? '';
+      const emailVerified = Boolean(req.user!.emailVerified);
       const tableId = Number(req.params['id']);
       if (!Number.isInteger(tableId) || tableId <= 0) {
         res.status(400).json({ error: 'Identifiant de table invalide.' });
         return;
       }
-      const result = await updateTableForPlayer(uid, email, tableId, req.body ?? {});
+      const result = await updateTableForPlayer(uid, email, tableId, req.body ?? {}, {
+        emailVerified,
+      });
       res.json(result);
     } catch (error) {
       sendError(res, error);
@@ -172,12 +181,13 @@ export function createApiApp(): express.Express {
     try {
       const uid = req.user!.uid;
       const email = req.user!.email ?? '';
+      const emailVerified = Boolean(req.user!.emailVerified);
       const tableId = Number(req.params['id']);
       if (!Number.isInteger(tableId) || tableId <= 0) {
         res.status(400).json({ error: 'Identifiant de table invalide.' });
         return;
       }
-      const result = await deleteTableForPlayer(uid, email, tableId);
+      const result = await deleteTableForPlayer(uid, email, tableId, { emailVerified });
       res.json(result);
     } catch (error) {
       sendError(res, error);

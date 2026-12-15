@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, ne, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import { gameRuns, pinballTables, players, tableScores } from './schema.ts';
 import {
@@ -234,7 +234,11 @@ function buildDefaultPseudo(email: string, uid: string): string {
   return candidate.slice(0, 20);
 }
 
-export async function syncPlayerAndCredits(uid: string, email: string) {
+export async function syncPlayerAndCredits(
+  uid: string,
+  email: string,
+  options: { emailVerified?: boolean } = {},
+) {
   try {
     await ensureSeeded();
     const normalizedEmail = email.trim().toLowerCase();
@@ -242,6 +246,35 @@ export async function syncPlayerAndCredits(uid: string, email: string) {
 
     const existingRows = await db.select().from(players).where(eq(players.uid, uid)).limit(1);
     let player = existingRows[0];
+
+    // Préserve les comptes existants (cartes publiées, scores, crédits, pseudo, rôle admin)
+    // lors du passage de Firebase Auth vers Supabase Google OAuth en rattachant par email vérifié.
+    if (!player && normalizedEmail && options.emailVerified) {
+      const legacyRows = await db
+        .select()
+        .from(players)
+        .where(
+          and(
+            sql`LOWER(${players.email}) = LOWER(${normalizedEmail})`,
+            sql`${players.uid} NOT LIKE 'seed-%'`,
+          ),
+        )
+        .orderBy(desc(players.totalBestScore), asc(players.id))
+        .limit(1);
+
+      if (legacyRows[0]) {
+        const [relinked] = await db
+          .update(players)
+          .set({
+            uid,
+            email: normalizedEmail,
+            role: isAdminEmail ? 'admin' : legacyRows[0].role,
+          })
+          .where(eq(players.id, legacyRows[0].id))
+          .returning();
+        player = relinked;
+      }
+    }
 
     if (!player) {
       const initialPseudo = buildDefaultPseudo(normalizedEmail, uid);
@@ -449,9 +482,10 @@ export async function startRunForPlayer(
   email: string,
   tableId: number,
   mode: RunMode,
+  options: { emailVerified?: boolean } = {},
 ) {
   try {
-    await syncPlayerAndCredits(uid, email);
+    await syncPlayerAndCredits(uid, email, options);
 
     return await db.transaction(async (tx) => {
       const [player] = await tx.select().from(players).where(eq(players.uid, uid)).limit(1);
@@ -648,6 +682,7 @@ export async function createCommunityTableForPlayer(
     difficulty: TableDifficulty;
     tableData: PinballTableData;
   },
+  options: { emailVerified?: boolean } = {},
 ) {
   const name = (input.name || '').trim();
   const description = (input.description || '').trim();
@@ -668,7 +703,7 @@ export async function createCommunityTableForPlayer(
   }
 
   try {
-    const profile = await syncPlayerAndCredits(uid, email);
+    const profile = await syncPlayerAndCredits(uid, email, options);
     const [created] = await db
       .insert(pinballTables)
       .values({
@@ -710,6 +745,7 @@ export async function updateTableForPlayer(
     difficulty: TableDifficulty;
     tableData: PinballTableData;
   },
+  options: { emailVerified?: boolean } = {},
 ) {
   const name = (input.name || '').trim();
   const description = (input.description || '').trim();
@@ -733,7 +769,7 @@ export async function updateTableForPlayer(
   }
 
   try {
-    const profile = await syncPlayerAndCredits(uid, email);
+    const profile = await syncPlayerAndCredits(uid, email, options);
     const [existing] = await db
       .select()
       .from(pinballTables)
@@ -805,9 +841,14 @@ export async function updateTableForPlayer(
   }
 }
 
-export async function deleteTableForPlayer(uid: string, email: string, tableId: number) {
+export async function deleteTableForPlayer(
+  uid: string,
+  email: string,
+  tableId: number,
+  options: { emailVerified?: boolean } = {},
+) {
   try {
-    const profile = await syncPlayerAndCredits(uid, email);
+    const profile = await syncPlayerAndCredits(uid, email, options);
 
     return await db.transaction(async (tx) => {
       const [existing] = await tx

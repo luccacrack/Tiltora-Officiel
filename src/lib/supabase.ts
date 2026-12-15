@@ -15,13 +15,46 @@ function isValidHttpUrl(value: string): boolean {
 
 export const isSupabaseConfigured = Boolean(rawSupabaseAnonKey && isValidHttpUrl(rawSupabaseUrl));
 
+// Les jetons de session restent uniquement en mémoire vive (Map).
+// Seul le code_verifier PKCE transitoire (clé *-code-verifier) utilise sessionStorage
+// le temps de la redirection aller-retour vers Google OAuth.
 const memoryStore = new Map<string, string>();
-const memoryStorage: SupportedStorage = {
-  getItem: (key) => memoryStore.get(key) ?? null,
+
+function isPkceVerifierKey(key: string): boolean {
+  return key.endsWith('-code-verifier');
+}
+
+const hybridMemoryStorage: SupportedStorage = {
+  getItem: (key) => {
+    if (isPkceVerifierKey(key) && typeof window !== 'undefined') {
+      try {
+        const val = window.sessionStorage.getItem(key);
+        if (val !== null) return val;
+      } catch {
+        // Repli mémoire si sessionStorage est bloqué
+      }
+    }
+    return memoryStore.get(key) ?? null;
+  },
   setItem: (key, value) => {
+    if (isPkceVerifierKey(key) && typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.setItem(key, value);
+        return;
+      } catch {
+        // Repli mémoire si sessionStorage est bloqué
+      }
+    }
     memoryStore.set(key, value);
   },
   removeItem: (key) => {
+    if (isPkceVerifierKey(key) && typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.removeItem(key);
+      } catch {
+        // Ignore
+      }
+    }
     memoryStore.delete(key);
   },
 };
@@ -29,66 +62,34 @@ const memoryStorage: SupportedStorage = {
 export const supabase: SupabaseClient | null = isSupabaseConfigured
   ? createClient(rawSupabaseUrl, rawSupabaseAnonKey, {
       auth: {
-        storage: memoryStorage,
+        storage: hybridMemoryStorage,
+        flowType: 'pkce',
         persistSession: true,
         autoRefreshToken: true,
-        detectSessionInUrl: false,
+        detectSessionInUrl: true,
       },
     })
   : null;
 
-function mapSupabaseAuthError(message: string): string {
-  const lower = message.toLowerCase();
-  if (lower.includes('invalid login credentials')) {
-    return 'Email ou mot de passe incorrect.';
-  }
-  if (lower.includes('email not confirmed')) {
-    return 'Confirme d’abord ton adresse email via le lien reçu dans ta boîte mail.';
-  }
-  if (lower.includes('user already registered')) {
-    return 'Un compte existe déjà avec cet email. Essaie de te connecter.';
-  }
-  if (lower.includes('password should be at least')) {
-    return 'Le mot de passe doit contenir au moins 6 caractères.';
-  }
-  if (lower.includes('unable to validate email address')) {
-    return 'Adresse email invalide.';
-  }
-  return message;
-}
-
-export async function signInWithEmail(email: string, password: string): Promise<void> {
+export async function signInWithGoogle(): Promise<void> {
   if (!supabase) {
     throw new Error(
-      'Supabase Auth non configuré : ajoute VITE_SUPABASE_URL et VITE_SUPABASE_ANON_KEY.',
+      'Connexion Google (Supabase) non configurée : ajoute VITE_SUPABASE_URL et VITE_SUPABASE_ANON_KEY.',
     );
   }
-  const { error } = await supabase.auth.signInWithPassword({
-    email: email.trim(),
-    password,
+  const redirectTo = `${window.location.origin}${window.location.pathname}`;
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo,
+      queryParams: {
+        prompt: 'select_account',
+      },
+    },
   });
   if (error) {
-    throw new Error(mapSupabaseAuthError(error.message));
+    throw new Error(error.message || 'Impossible de lancer la connexion Google.');
   }
-}
-
-export async function signUpWithEmail(
-  email: string,
-  password: string,
-): Promise<{ needsEmailConfirmation: boolean }> {
-  if (!supabase) {
-    throw new Error(
-      'Supabase Auth non configuré : ajoute VITE_SUPABASE_URL et VITE_SUPABASE_ANON_KEY.',
-    );
-  }
-  const { data, error } = await supabase.auth.signUp({
-    email: email.trim(),
-    password,
-  });
-  if (error) {
-    throw new Error(mapSupabaseAuthError(error.message));
-  }
-  return { needsEmailConfirmation: !data.session };
 }
 
 export async function logOut(): Promise<void> {

@@ -5,7 +5,7 @@ import { LeaderboardsView } from './components/LeaderboardsView';
 import { PinballPlayScreen } from './components/PinballPlayScreen';
 import { TableCatalog } from './components/TableCatalog';
 import { TableEditor } from './components/TableEditor';
-import { authFetch, logOut, signInWithEmail, signUpWithEmail, supabase } from './lib/supabase';
+import { authFetch, logOut, signInWithGoogle, supabase } from './lib/supabase';
 import {
   computeTableSignature,
   createDefaultBaseTableData,
@@ -95,8 +95,39 @@ export default function App() {
   }, [fetchTables]);
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const oauthErr = params.get('error_description') || params.get('error');
+    if (oauthErr) {
+      setAuthError(oauthErr);
+      setAccountModalOpen(true);
+      params.delete('error');
+      params.delete('error_code');
+      params.delete('error_description');
+      const nextQuery = params.toString();
+      window.history.replaceState(
+        {},
+        '',
+        `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`,
+      );
+    }
+  }, []);
+
+  useEffect(() => {
     if (!supabase) return;
-    syncProfile();
+    syncProfile().then(() => {
+      if (typeof window === 'undefined') return;
+      const params = new URLSearchParams(window.location.search);
+      if (params.has('code')) {
+        params.delete('code');
+        const nextQuery = params.toString();
+        window.history.replaceState(
+          {},
+          '',
+          `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}`,
+        );
+      }
+    });
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
@@ -127,35 +158,13 @@ export default function App() {
     }
   }, [autostartHandled, tables]);
 
-  const handleSignIn = async (email: string, password: string) => {
+  const handleSignIn = async () => {
     setAuthLoading(true);
     setAuthError(null);
     try {
-      await signInWithEmail(email, password);
-      await syncProfile();
+      await signInWithGoogle();
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Connexion impossible.');
-    } finally {
-      setAuthLoading(false);
-    }
-  };
-
-  const handleSignUp = async (
-    email: string,
-    password: string,
-  ): Promise<{ needsEmailConfirmation: boolean }> => {
-    setAuthLoading(true);
-    setAuthError(null);
-    try {
-      const result = await signUpWithEmail(email, password);
-      if (!result.needsEmailConfirmation) {
-        await syncProfile();
-      }
-      return result;
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Création de compte impossible.');
-      return { needsEmailConfirmation: false };
-    } finally {
+      setAuthError(err instanceof Error ? err.message : 'Connexion Google impossible.');
       setAuthLoading(false);
     }
   };
@@ -270,7 +279,6 @@ export default function App() {
           authError={authError}
           onClose={() => setAccountModalOpen(false)}
           onSignIn={handleSignIn}
-          onSignUp={handleSignUp}
           onSignOut={handleSignOut}
           onProfileRefreshed={(next) => setProfile(next)}
         />
@@ -443,7 +451,6 @@ export default function App() {
         authError={authError}
         onClose={() => setAccountModalOpen(false)}
         onSignIn={handleSignIn}
-        onSignUp={handleSignUp}
         onSignOut={handleSignOut}
         onProfileRefreshed={(next) => setProfile(next)}
       />

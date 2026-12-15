@@ -15,8 +15,7 @@ interface AccountModalProps {
   authLoading: boolean;
   authError: string | null;
   onClose: () => void;
-  onSignIn: (email: string, password: string) => Promise<void>;
-  onSignUp: (email: string, password: string) => Promise<{ needsEmailConfirmation: boolean }>;
+  onSignIn: () => void;
   onSignOut: () => void;
   onProfileRefreshed: (profile: PlayerProfile) => void;
 }
@@ -28,15 +27,9 @@ export function AccountModal({
   authError,
   onClose,
   onSignIn,
-  onSignUp,
   onSignOut,
   onProfileRefreshed,
 }: AccountModalProps) {
-  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
-  const [emailInput, setEmailInput] = useState('');
-  const [passwordInput, setPasswordInput] = useState('');
-  const [authNotice, setAuthNotice] = useState<string | null>(null);
-
   const [pseudoInput, setPseudoInput] = useState(profile?.pseudo ?? '');
   const [savingPseudo, setSavingPseudo] = useState(false);
   const [pseudoMessage, setPseudoMessage] = useState<string | null>(null);
@@ -59,22 +52,6 @@ export function AccountModal({
   }, [open, profile]);
 
   if (!open) return null;
-
-  const handleAuthSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthNotice(null);
-    if (authMode === 'login') {
-      await onSignIn(emailInput, passwordInput);
-    } else {
-      const result = await onSignUp(emailInput, passwordInput);
-      if (result.needsEmailConfirmation) {
-        setAuthNotice(
-          'Compte créé ! Vérifie ta boîte mail pour confirmer ton adresse, puis connecte-toi.',
-        );
-        setAuthMode('login');
-      }
-    }
-  };
 
   const handleSavePseudo = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -109,7 +86,7 @@ export function AccountModal({
       <div className="w-full max-w-md rounded-xl border border-slate-800 bg-[#131823] p-6 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 pb-4">
           <h2 id="account-modal-title" className="text-lg font-bold text-white">
-            {profile ? 'Compte Joueur & Crédits' : 'Connexion au Club (Supabase)'}
+            {profile ? 'Compte Joueur & Crédits' : 'Connexion Google'}
           </h2>
           <button
             type="button"
@@ -124,8 +101,8 @@ export function AccountModal({
         {!profile ? (
           <div className="mt-5 space-y-4">
             <p className="text-sm text-slate-300 leading-relaxed">
-              Connecte-toi avec ton compte Supabase pour obtenir ton pseudo unique, enregistrer tes
-              records, publier tes tables et recevoir +{CREDITS_PER_HOUR} crédits par heure.
+              Connecte-toi avec ton compte Google pour retrouver ton pseudo, tes tables publiées,
+              tes records et recevoir +{CREDITS_PER_HOUR} crédits par heure.
             </p>
 
             {!isSupabaseConfigured && (
@@ -136,93 +113,38 @@ export function AccountModal({
               </p>
             )}
 
-            <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-800 bg-slate-900/70 p-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMode('login');
-                  setAuthNotice(null);
-                }}
-                className={`py-2 rounded-md text-xs font-semibold transition-colors ${
-                  authMode === 'login'
-                    ? 'bg-amber-500 text-slate-950'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                Se connecter
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMode('signup');
-                  setAuthNotice(null);
-                }}
-                className={`py-2 rounded-md text-xs font-semibold transition-colors ${
-                  authMode === 'signup'
-                    ? 'bg-amber-500 text-slate-950'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                Créer un compte
-              </button>
-            </div>
-
             {authError && (
-              <p className="rounded-lg border border-rose-500/40 bg-rose-950/60 p-3 text-xs text-rose-200">
+              <p className="rounded-lg border border-rose-500/40 bg-rose-950/60 p-3 text-xs text-rose-200 leading-relaxed">
                 {authError}
               </p>
             )}
 
-            {authNotice && (
-              <p className="rounded-lg border border-emerald-500/40 bg-emerald-950/50 p-3 text-xs text-emerald-200">
-                {authNotice}
-              </p>
-            )}
-
-            <form onSubmit={handleAuthSubmit} className="space-y-3">
-              <div>
-                <label htmlFor="auth-email" className="block text-xs font-medium text-slate-300">
-                  Adresse email
-                </label>
-                <input
-                  id="auth-email"
-                  type="email"
-                  required
-                  value={emailInput}
-                  onChange={(e) => setEmailInput(e.target.value)}
-                  placeholder="joueur@exemple.com"
-                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500"
+            <button
+              type="button"
+              onClick={onSignIn}
+              disabled={authLoading || !isSupabaseConfigured}
+              className="w-full flex items-center justify-center gap-3 py-3 px-4 rounded-lg bg-white text-slate-900 font-semibold text-sm hover:bg-slate-100 transition-colors disabled:opacity-50"
+            >
+              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="#4285F4"
+                  d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
                 />
-              </div>
-
-              <div>
-                <label htmlFor="auth-password" className="block text-xs font-medium text-slate-300">
-                  Mot de passe
-                </label>
-                <input
-                  id="auth-password"
-                  type="password"
-                  required
-                  minLength={6}
-                  value={passwordInput}
-                  onChange={(e) => setPasswordInput(e.target.value)}
-                  placeholder="6 caractères minimum"
-                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500"
+                <path
+                  fill="#34A853"
+                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
                 />
-              </div>
-
-              <button
-                type="submit"
-                disabled={authLoading || !isSupabaseConfigured}
-                className="w-full py-2.5 px-4 rounded-lg bg-amber-500 text-slate-950 font-semibold text-sm hover:bg-amber-400 transition-colors disabled:opacity-50"
-              >
-                {authLoading
-                  ? 'Chargement...'
-                  : authMode === 'login'
-                    ? 'Connexion'
-                    : 'Créer mon compte'}
-              </button>
-            </form>
+                <path
+                  fill="#FBBC05"
+                  d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                />
+              </svg>
+              <span>{authLoading ? 'Redirection vers Google...' : 'Continuer avec Google'}</span>
+            </button>
           </div>
         ) : (
           <div className="mt-5 space-y-6">
