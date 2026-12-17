@@ -145,7 +145,7 @@ export function LeaderboardsView({
       )}
 
       {!loading && !error && tab === 'global' && (
-        <div className="overflow-x-auto rounded-xl border border-slate-800 bg-[#131823]">
+        <div className="overflow-x-auto rounded-xl border border-slate-800/90 arcade-surface">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-800 text-xs uppercase tracking-wider text-slate-400">
@@ -195,7 +195,7 @@ export function LeaderboardsView({
       )}
 
       {!loading && !error && tab === 'table' && (
-        <div className="overflow-x-auto rounded-xl border border-slate-800 bg-[#131823]">
+        <div className="overflow-x-auto rounded-xl border border-slate-800/90 arcade-surface">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-800 text-xs uppercase tracking-wider text-slate-400">

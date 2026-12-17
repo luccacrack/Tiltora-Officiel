@@ -128,7 +128,7 @@ export function AdminPanel({ tables, onTableUpdated, onDeleteTable }: AdminPanel
           return (
             <div
               key={table.id}
-              className="rounded-xl border border-slate-800 bg-[#131823] p-6 space-y-5"
+              className="rounded-xl border border-slate-800/90 arcade-surface p-6 space-y-5"
             >
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>

@@ -287,9 +287,9 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0E1219] text-slate-100 flex flex-col">
+    <div className="min-h-screen text-slate-100 flex flex-col">
       {/* Top Bar Contract : 3 zones (Titre — Liens de navigation — Action Compte/Crédits) */}
-      <header className="border-b border-slate-800/90 bg-[#0E1219]">
+      <header className="border-b border-slate-800/90 bg-[#0B0E14]/90 backdrop-blur-md">
         <div className="mx-auto max-w-6xl px-4 sm:px-6 py-3.5 sm:py-4 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 sm:gap-8">
           <button
             type="button"

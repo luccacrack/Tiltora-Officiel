@@ -34,6 +34,7 @@ import {
   type TableDifficulty,
 } from '../shared/tableTypes';
 import { renderEditorPreview } from '../game/renderer';
+import { getThemeVisualMeta } from '../game/themeArt';
 import { authFetch } from '../lib/supabase';
 import type { PlayerProfile } from '../types/app';
 
@@ -298,6 +299,10 @@ export function TableEditor({
   onRequireSignIn,
 }: TableEditorProps) {
   const normalizedData = useMemo(() => normalizeTableData(draftData), [draftData]);
+  const themeMeta = useMemo(
+    () => getThemeVisualMeta(normalizedData.theme.id),
+    [normalizedData.theme.id],
+  );
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [tool, setTool] = useState<EditorTool>('select');
   const [bumperPlacementShape, setBumperPlacementShape] = useState<BumperShape>('round');
@@ -1197,7 +1202,7 @@ export function TableEditor({
             )}
           </div>
 
-          <div className="rounded-xl border border-slate-800 bg-[#111622] p-1.5">
+          <div className={`rounded-xl border-2 ${themeMeta.bezelClass} p-2`}>
             <canvas
               ref={canvasRef}
               width={PLAYFIELD_WIDTH}
@@ -1207,7 +1212,7 @@ export function TableEditor({
               onPointerMove={handleCanvasPointerMove}
               onPointerUp={handleCanvasPointerUp}
               onPointerCancel={handleCanvasPointerUp}
-              className="max-h-[calc(100vh-250px)] w-auto max-w-full mx-auto block rounded-lg cursor-crosshair aspect-[480/780] touch-none"
+              className="max-h-[calc(100vh-250px)] w-auto max-w-full mx-auto block rounded-lg cursor-crosshair aspect-[480/780] touch-none shadow-[inset_0_0_16px_rgba(0,0,0,0.8)]"
             />
           </div>
         </div>
@@ -2265,70 +2270,103 @@ export function TableEditor({
                   />
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-slate-800">
+                <div className="space-y-4 pt-2 border-t border-slate-800">
                   <div>
-                    <label htmlFor="editor-theme" className="block text-xs font-medium text-slate-300">
-                      Thème visuel
-                    </label>
-                    <select
-                      id="editor-theme"
-                      value={normalizedData.theme.id}
-                      onChange={(e) => {
-                        const nextTheme =
-                          TABLE_THEMES.find((t) => t.id === e.target.value) ?? TABLE_THEMES[0];
-                        updateTableData((prev) => ({ ...prev, theme: nextTheme }));
-                      }}
-                      className="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
-                    >
-                      {TABLE_THEMES.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                      <span className="block text-xs font-medium text-slate-300">
+                        Thème visuel &amp; style 2.5D des éléments
+                      </span>
+                      <span className="text-[11px] text-slate-400">
+                        Tous les éléments du plateau adoptent les couleurs &amp; reliefs du thème
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      {TABLE_THEMES.map((t) => {
+                        const active = normalizedData.theme.id === t.id;
+                        const meta = getThemeVisualMeta(t.id);
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            data-testid={`editor-theme-${t.id}`}
+                            onClick={() => updateTableData((prev) => ({ ...prev, theme: t }))}
+                            className={`group rounded-lg border p-2.5 text-left transition-all bg-gradient-to-br ${meta.previewGradient} ${
+                              active
+                                ? `${meta.borderGlowClass} ring-1 ring-amber-400/60 shadow-[0_6px_16px_rgba(0,0,0,0.45)]`
+                                : 'border-slate-800 opacity-85 hover:opacity-100 hover:border-slate-600'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="text-xs font-bold text-white truncate">
+                                {t.name}
+                              </span>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full border border-white/50 shadow-sm"
+                                  style={{ backgroundColor: t.accentColor }}
+                                />
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full border border-white/40 shadow-sm"
+                                  style={{ backgroundColor: t.railColor }}
+                                />
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full border border-white/40 shadow-sm"
+                                  style={{ backgroundColor: t.bumperColor }}
+                                />
+                              </div>
+                            </div>
+                            <p className="mt-1 text-[10px] text-slate-300/85 truncate">
+                              {meta.tagline}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
-                  <div>
-                    <label htmlFor="editor-gravity" className="block text-xs font-medium text-slate-300">
-                      Gravité (<span className="font-mono-num">{normalizedData.physics.gravity}</span>)
-                    </label>
-                    <input
-                      id="editor-gravity"
-                      type="range"
-                      min={450}
-                      max={880}
-                      step={10}
-                      value={normalizedData.physics.gravity}
-                      onChange={(e) =>
-                        updateTableData((prev) => ({
-                          ...prev,
-                          physics: { ...prev.physics, gravity: Number(e.target.value) },
-                        }))
-                      }
-                      className="mt-3 w-full accent-amber-500"
-                    />
-                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label htmlFor="editor-gravity" className="block text-xs font-medium text-slate-300">
+                        Gravité (<span className="font-mono-num">{normalizedData.physics.gravity}</span>)
+                      </label>
+                      <input
+                        id="editor-gravity"
+                        type="range"
+                        min={450}
+                        max={880}
+                        step={10}
+                        value={normalizedData.physics.gravity}
+                        onChange={(e) =>
+                          updateTableData((prev) => ({
+                            ...prev,
+                            physics: { ...prev.physics, gravity: Number(e.target.value) },
+                          }))
+                        }
+                        className="mt-3 w-full accent-amber-500"
+                      />
+                    </div>
 
-                  <div>
-                    <label htmlFor="editor-elasticity" className="block text-xs font-medium text-slate-300">
-                      Rebond (
-                      <span className="font-mono-num">{normalizedData.physics.elasticity.toFixed(2)}</span>)
-                    </label>
-                    <input
-                      id="editor-elasticity"
-                      type="range"
-                      min={0.55}
-                      max={0.9}
-                      step={0.01}
-                      value={normalizedData.physics.elasticity}
-                      onChange={(e) =>
-                        updateTableData((prev) => ({
-                          ...prev,
-                          physics: { ...prev.physics, elasticity: Number(e.target.value) },
-                        }))
-                      }
-                      className="mt-3 w-full accent-amber-500"
-                    />
+                    <div>
+                      <label htmlFor="editor-elasticity" className="block text-xs font-medium text-slate-300">
+                        Rebond (
+                        <span className="font-mono-num">{normalizedData.physics.elasticity.toFixed(2)}</span>)
+                      </label>
+                      <input
+                        id="editor-elasticity"
+                        type="range"
+                        min={0.55}
+                        max={0.9}
+                        step={0.01}
+                        value={normalizedData.physics.elasticity}
+                        onChange={(e) =>
+                          updateTableData((prev) => ({
+                            ...prev,
+                            physics: { ...prev.physics, elasticity: Number(e.target.value) },
+                          }))
+                        }
+                        className="mt-3 w-full accent-amber-500"
+                      />
+                    </div>
                   </div>
                 </div>
 

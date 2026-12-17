@@ -11,6 +11,22 @@ import {
   getActiveGoalHighlights,
   type PinballSimulation,
 } from './physics';
+import {
+  drawThemedApronAndOutlanes,
+  drawThemedBumper,
+  drawThemedCabinetWalls,
+  drawThemedFlipper,
+  drawThemedLane,
+  drawThemedPlayfieldBackdrop,
+  drawThemedPlunger,
+  drawThemedPost,
+  drawThemedScoop,
+  drawThemedSlingshot,
+  drawThemedSpinner,
+  drawThemedTarget,
+  drawThemedWireformRamp,
+  makeThemeDrawContext,
+} from './themeModels';
 
 function tracePolygonPath(
   ctx: CanvasRenderingContext2D,
@@ -46,8 +62,10 @@ function drawActivationBadge(
   ctx.textBaseline = 'middle';
 
   if (isEditor) {
-    ctx.fillStyle = 'rgba(16, 185, 129, 0.85)';
-    ctx.fillRect(x - 12, y - 5, 24, 10);
+    ctx.fillStyle = 'rgba(16, 185, 129, 0.9)';
+    ctx.beginPath();
+    ctx.roundRect(x - 13, y - 5.5, 26, 11, 3);
+    ctx.fill();
     ctx.fillStyle = '#022C22';
     ctx.fillText('SEQ', x, y + 0.5);
     ctx.restore();
@@ -57,68 +75,28 @@ function drawActivationBadge(
   const timer = sim.elementActivationTimers[elementId] ?? 0;
   if (timer > 0) {
     const label = Number.isFinite(timer) ? `${Math.ceil(timer)}s` : 'ACTIF';
-    ctx.fillStyle = 'rgba(16, 185, 129, 0.92)';
-    ctx.fillRect(x - 16, y - 6, 32, 11);
+    ctx.fillStyle = 'rgba(16, 185, 129, 0.95)';
+    ctx.beginPath();
+    ctx.roundRect(x - 17, y - 6, 34, 12, 3);
+    ctx.fill();
     ctx.fillStyle = '#022C22';
-    ctx.fillText(label, x, y);
+    ctx.fillText(label, x, y + 0.5);
   } else {
     const done = (sim.elementActivationProgress[elementId] ?? []).length;
     const total =
       activation.triggerMode === 'sequence' ? 1 : Math.max(1, activation.triggerElementIds.length);
     const label = activation.triggerMode === 'sequence' ? 'LOCK' : `LOCK ${done}/${total}`;
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.7)';
+    const w = label.length * 4.8 + 10;
+    ctx.fillStyle = 'rgba(9, 13, 22, 0.92)';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.72)';
     ctx.lineWidth = 1;
-    const w = label.length * 4.8 + 8;
-    ctx.fillRect(x - w / 2, y - 6, w, 11);
-    ctx.strokeRect(x - w / 2, y - 6, w, 11);
+    ctx.beginPath();
+    ctx.roundRect(x - w / 2, y - 6, w, 12, 3);
+    ctx.fill();
+    ctx.stroke();
     ctx.fillStyle = '#CBD5E1';
-    ctx.fillText(label, x, y);
+    ctx.fillText(label, x, y + 0.5);
   }
-  ctx.restore();
-}
-
-function drawFlipper(
-  ctx: CanvasRenderingContext2D,
-  pivotX: number,
-  pivotY: number,
-  angle: number,
-  length: number,
-  accentColor: string,
-  tilted: boolean,
-  isUpper = false,
-) {
-  const tipX = pivotX + Math.cos(angle) * length;
-  const tipY = pivotY + Math.sin(angle) * length;
-
-  ctx.save();
-  ctx.lineCap = 'round';
-
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
-  ctx.lineWidth = isUpper ? 14 : 17;
-  ctx.beginPath();
-  ctx.moveTo(pivotX, pivotY + 3);
-  ctx.lineTo(tipX, tipY + 3);
-  ctx.stroke();
-
-  ctx.strokeStyle = tilted ? '#64748B' : '#E2E8F0';
-  ctx.lineWidth = isUpper ? 11.5 : 14;
-  ctx.beginPath();
-  ctx.moveTo(pivotX, pivotY);
-  ctx.lineTo(tipX, tipY);
-  ctx.stroke();
-
-  ctx.strokeStyle = tilted ? '#991B1B' : accentColor;
-  ctx.lineWidth = isUpper ? 6.5 : 8;
-  ctx.beginPath();
-  ctx.moveTo(pivotX + Math.cos(angle) * 5, pivotY + Math.sin(angle) * 5);
-  ctx.lineTo(tipX - Math.cos(angle) * 4, tipY - Math.sin(angle) * 4);
-  ctx.stroke();
-
-  ctx.fillStyle = '#0F172A';
-  ctx.beginPath();
-  ctx.arc(pivotX, pivotY, isUpper ? 3.8 : 4.5, 0, Math.PI * 2);
-  ctx.fill();
   ctx.restore();
 }
 
@@ -133,89 +111,24 @@ function drawGoalPulse(
   const pulse = 0.55 + 0.45 * Math.sin(elapsed * 7);
   ctx.save();
   ctx.strokeStyle = color;
-  ctx.globalAlpha = 0.45 + pulse * 0.45;
+  ctx.globalAlpha = 0.5 + pulse * 0.45;
   ctx.lineWidth = 2.4;
   ctx.setLineDash([4, 3]);
   ctx.beginPath();
   ctx.arc(x, y, radius + 5 + pulse * 3, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Petite flèche directionnelle sur le bois du plateau pointant vers la cible
-  const offset = radius + 14 + pulse * 3;
+  const offset = radius + 15 + pulse * 3;
   ctx.setLineDash([]);
   ctx.fillStyle = color;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 8;
   ctx.beginPath();
-  ctx.moveTo(x, y + offset - 6);
-  ctx.lineTo(x - 5, y + offset + 3);
-  ctx.lineTo(x + 5, y + offset + 3);
+  ctx.moveTo(x, y + offset - 7);
+  ctx.lineTo(x - 5.5, y + offset + 3);
+  ctx.lineTo(x + 5.5, y + offset + 3);
   ctx.closePath();
   ctx.fill();
-  ctx.restore();
-}
-
-function drawWireformRamp(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  cx: number,
-  cy: number,
-  exitX: number,
-  exitY: number,
-  radius: number,
-  label: string,
-  active: boolean,
-) {
-  ctx.save();
-  // Ombre du rail surélevé
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
-  ctx.lineWidth = 14;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(x, y + 4);
-  ctx.quadraticCurveTo(cx, cy + 4, exitX, exitY + 4);
-  ctx.stroke();
-
-  // Corps translucide du couloir de rampe
-  ctx.strokeStyle = active ? 'rgba(56, 189, 248, 0.42)' : 'rgba(56, 189, 248, 0.16)';
-  ctx.lineWidth = 12;
-  ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.quadraticCurveTo(cx, cy, exitX, exitY);
-  ctx.stroke();
-
-  // Double rail métallique parallèle (Wireform / Habitrail)
-  ctx.strokeStyle = active ? '#E0F2FE' : 'rgba(186, 230, 253, 0.55)';
-  ctx.lineWidth = 1.6;
-  for (const offset of [-5, 5]) {
-    ctx.beginPath();
-    ctx.moveTo(x + offset, y);
-    ctx.quadraticCurveTo(cx + offset, cy, exitX + offset, exitY);
-    ctx.stroke();
-  }
-
-  // Entrée de la rampe
-  ctx.fillStyle = active ? '#38BDF8' : 'rgba(14, 165, 233, 0.24)';
-  ctx.strokeStyle = '#38BDF8';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(x, y, radius, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = '#E0F2FE';
-  ctx.font = '700 8px "JetBrains Mono", monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(label, x, y);
-
-  // Sortie de la rampe (entonnoir d'arrivée)
-  ctx.fillStyle = 'rgba(56, 189, 248, 0.28)';
-  ctx.strokeStyle = '#38BDF8';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.arc(exitX, exitY, 8.5, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
   ctx.restore();
 }
 
@@ -232,6 +145,7 @@ export function renderPinballFrame(
   const posts = table.posts ?? [];
   const outlanesEnabled = table.outlaneConfig?.enabled !== false;
   const highlights = isEditor ? null : getActiveGoalHighlights(sim);
+  const dctx = makeThemeDrawContext(theme, sim.elapsedSeconds, isEditor);
 
   ctx.save();
   ctx.clearRect(0, 0, PLAYFIELD_WIDTH, PLAYFIELD_HEIGHT);
@@ -246,126 +160,62 @@ export function renderPinballFrame(
     ctx.translate(shakeX, shakeY);
   }
 
-  // Fond du plateau
-  const bgGrad = ctx.createLinearGradient(0, 0, 0, PLAYFIELD_HEIGHT);
-  bgGrad.addColorStop(0, theme.surfaceColor);
-  bgGrad.addColorStop(1, theme.surfaceSecondary);
-  ctx.fillStyle = bgGrad;
-  ctx.fillRect(0, 0, PLAYFIELD_WIDTH, PLAYFIELD_HEIGHT);
+  // 1. Surface 2.5D laquée + inserts rétro-éclairés Pro
+  drawThemedPlayfieldBackdrop(
+    ctx,
+    dctx,
+    sim.multiballActive,
+    sim.bumperSurgeTimer,
+    sim.multiplier,
+  );
 
   if (sim.doubleScoringTimer > 0) {
-    ctx.strokeStyle = 'rgba(244, 114, 182, 0.38)';
-    ctx.lineWidth = 5;
-    ctx.strokeRect(4, 4, PLAYFIELD_WIDTH - 8, PLAYFIELD_HEIGHT - 8);
-  }
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
-  ctx.lineWidth = 1;
-  for (let y = 160; y < 680; y += 64) {
-    ctx.beginPath();
-    ctx.moveTo(30, y);
-    ctx.lineTo(408, y);
-    ctx.stroke();
-  }
-
-  // Zones Outlanes visuelles + Kickback gauche
-  if (outlanesEnabled) {
     ctx.save();
-    ctx.fillStyle = 'rgba(244, 63, 94, 0.07)';
-    ctx.fillRect(21, 540, 36, 155);
-    ctx.fillRect(379, 540, 36, 155);
-
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.25)';
-    ctx.font = '700 7px "JetBrains Mono", monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('OUT', 39, 608);
-    ctx.fillText('OUT', 397, 608);
-
-    if (sim.kickbackLit) {
-      const blink = 0.65 + 0.35 * Math.sin(sim.elapsedSeconds * 8);
-      ctx.fillStyle = `rgba(52, 211, 153, ${0.28 * blink})`;
-      ctx.fillRect(22, 646, 35, 36);
-      ctx.strokeStyle = '#34D399';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(26, 672);
-      ctx.lineTo(39, 654);
-      ctx.lineTo(52, 672);
-      ctx.stroke();
-      ctx.fillStyle = '#6EE7B7';
-      ctx.font = '700 7px "JetBrains Mono", monospace';
-      ctx.fillText('KICK', 39, 684);
-    }
+    ctx.strokeStyle = 'rgba(244, 114, 182, 0.58)';
+    ctx.lineWidth = 5;
+    ctx.shadowColor = '#F472B6';
+    ctx.shadowBlur = 12;
+    ctx.strokeRect(4, 4, PLAYFIELD_WIDTH - 8, PLAYFIELD_HEIGHT - 8);
     ctx.restore();
   }
 
-  // Halo central
-  const centerGlow = ctx.createRadialGradient(225, 280, 12, 225, 280, 185);
-  centerGlow.addColorStop(
-    0,
-    sim.multiballActive
-      ? 'rgba(251, 191, 36, 0.22)'
-      : sim.bumperSurgeTimer > 0
-        ? 'rgba(56, 189, 248, 0.22)'
-        : `${theme.accentColor}22`,
-  );
-  centerGlow.addColorStop(1, 'transparent');
-  ctx.fillStyle = centerGlow;
-  ctx.fillRect(20, 90, 396, 380);
+  // 2. Tablier 2.5D inférieur & Outlanes / Kickback
+  drawThemedApronAndOutlanes(ctx, dctx, outlanesEnabled, sim.kickbackLit);
 
-  // Couloirs bonus (rollovers + Skill Shot)
+  // 3. Couloirs bonus
   for (let i = 0; i < table.lanes.length; i++) {
     const lane = table.lanes[i];
     const rt = sim.lanes[i];
-    const isLocked = !isEditor && Boolean(lane.activation?.enabled) && (sim.elementActivationTimers[lane.id] ?? 0) <= 0;
-    const isSeqActive = !isEditor && Boolean(lane.activation?.enabled) && (sim.elementActivationTimers[lane.id] ?? 0) > 0;
+    const isLocked =
+      !isEditor &&
+      Boolean(lane.activation?.enabled) &&
+      (sim.elementActivationTimers[lane.id] ?? 0) <= 0;
+    const isSeqActive =
+      !isEditor &&
+      Boolean(lane.activation?.enabled) &&
+      (sim.elementActivationTimers[lane.id] ?? 0) > 0;
     const isSkillTarget = !isLocked && highlights?.skillShotLaneId === lane.id;
-    const skillPulse = isSkillTarget && Math.floor(sim.elapsedSeconds * 6) % 2 === 0;
-    ctx.save();
-    if (isLocked) ctx.globalAlpha = 0.42;
-    const active = rt.lit || rt.flash > 0.1 || skillPulse || isSeqActive;
-    ctx.fillStyle = isSkillTarget
-      ? skillPulse
-        ? 'rgba(250, 204, 21, 0.35)'
-        : 'rgba(15, 23, 42, 0.7)'
-      : isSeqActive
-        ? 'rgba(52, 211, 153, 0.32)'
-        : active
-          ? `${theme.accentColor}40`
-          : 'rgba(15, 23, 42, 0.65)';
-    ctx.strokeStyle = isSkillTarget
-      ? '#FDE047'
-      : isSeqActive
-        ? '#34D399'
-        : active
-          ? theme.accentColor
-          : 'rgba(148, 163, 184, 0.35)';
-    ctx.lineWidth = active || isSkillTarget ? 2 : 1.5;
-    if (isLocked) ctx.setLineDash([3, 3]);
-    ctx.beginPath();
-    ctx.roundRect(
-      lane.x - lane.width / 2,
-      lane.y - lane.height / 2,
-      lane.width,
-      lane.height,
-      6,
+
+    drawThemedLane(
+      ctx,
+      dctx,
+      lane,
+      rt.lit,
+      rt.flash,
+      isLocked,
+      isSeqActive,
+      isSkillTarget,
     );
-    ctx.fill();
-    ctx.stroke();
 
-    ctx.fillStyle = isSkillTarget ? '#FEF08A' : active ? '#FEF3C7' : '#94A3B8';
-    ctx.font = '700 12px "JetBrains Mono", monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(lane.label, lane.x, lane.y + 1);
-    if (isSkillTarget) {
-      ctx.font = '700 7px "JetBrains Mono", monospace';
-      ctx.fillStyle = '#FDE047';
-      ctx.fillText('SKILL', lane.x, lane.y - 20);
-    }
-    ctx.restore();
-
-    drawActivationBadge(ctx, sim, lane.id, lane.activation, lane.x, lane.y + lane.height / 2 + 8, isEditor);
+    drawActivationBadge(
+      ctx,
+      sim,
+      lane.id,
+      lane.activation,
+      lane.x,
+      lane.y + lane.height / 2 + 8,
+      isEditor,
+    );
 
     if (highlights && !isSkillTarget && !isLocked) {
       if (highlights.jackpotIds.has(lane.id)) {
@@ -378,37 +228,20 @@ export function renderPinballFrame(
     }
   }
 
-  // Trous de capture / Lock (Scoops)
+  // 4. Trous de capture / Lock (Scoops)
   for (let i = 0; i < scoops.length; i++) {
     const sc = scoops[i];
     const rt = sim.scoops[i];
-    const isLocked = !isEditor && Boolean(sc.activation?.enabled) && (sim.elementActivationTimers[sc.id] ?? 0) <= 0;
-    const isSeqActive = !isEditor && Boolean(sc.activation?.enabled) && (sim.elementActivationTimers[sc.id] ?? 0) > 0;
-    const active = Boolean(rt && rt.flash > 0.1);
-    ctx.save();
-    if (isLocked) ctx.globalAlpha = 0.45;
-    ctx.fillStyle = '#090D16';
-    ctx.strokeStyle = active ? '#FDE047' : isSeqActive ? '#34D399' : '#A78BFA';
-    ctx.lineWidth = active || isSeqActive ? 3 : 2;
-    if (isLocked) ctx.setLineDash([3, 3]);
-    ctx.beginPath();
-    ctx.arc(sc.x, sc.y, sc.radius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    const isLocked =
+      !isEditor &&
+      Boolean(sc.activation?.enabled) &&
+      (sim.elementActivationTimers[sc.id] ?? 0) <= 0;
+    const isSeqActive =
+      !isEditor &&
+      Boolean(sc.activation?.enabled) &&
+      (sim.elementActivationTimers[sc.id] ?? 0) > 0;
 
-    ctx.setLineDash([]);
-    ctx.strokeStyle = isSeqActive ? 'rgba(52, 211, 153, 0.5)' : 'rgba(167, 139, 250, 0.35)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(sc.x, sc.y, sc.radius * 0.65, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.fillStyle = '#DDD6FE';
-    ctx.font = '700 8px "JetBrains Mono", monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(sc.label, sc.x, sc.y + sc.radius + 9);
-    ctx.restore();
+    drawThemedScoop(ctx, dctx, sc, rt ? rt.flash : 0, isLocked, isSeqActive);
 
     drawActivationBadge(ctx, sim, sc.id, sc.activation, sc.x, sc.y - sc.radius - 9, isEditor);
 
@@ -423,68 +256,30 @@ export function renderPinballFrame(
     }
   }
 
-  // Moulinets (Spinners) avec véritable illusion 3D de rotation + traînée de vitesse + compteur tours
+  // 5. Moulinets (Spinners)
   for (let i = 0; i < spinners.length; i++) {
     const sp = spinners[i];
     const rt = sim.spinners[i];
-    const isLocked = !isEditor && Boolean(sp.activation?.enabled) && (sim.elementActivationTimers[sp.id] ?? 0) <= 0;
-    const isSeqActive = !isEditor && Boolean(sp.activation?.enabled) && (sim.elementActivationTimers[sp.id] ?? 0) > 0;
-    const cosA = rt ? Math.cos(rt.spinAngle) : 1;
-    const isSpinning = Boolean(rt && rt.spinVel > 0.5);
-    ctx.save();
-    if (isLocked) ctx.globalAlpha = 0.42;
-    ctx.translate(sp.x, sp.y);
-    ctx.rotate(sp.angle);
+    const isLocked =
+      !isEditor &&
+      Boolean(sp.activation?.enabled) &&
+      (sim.elementActivationTimers[sp.id] ?? 0) <= 0;
+    const isSeqActive =
+      !isEditor &&
+      Boolean(sp.activation?.enabled) &&
+      (sim.elementActivationTimers[sp.id] ?? 0) > 0;
 
-    // Poteaux latéraux du portique
-    ctx.fillStyle = isSeqActive ? '#34D399' : '#94A3B8';
-    ctx.beginPath();
-    ctx.arc(-sp.width / 2, 0, 3.5, 0, Math.PI * 2);
-    ctx.arc(sp.width / 2, 0, 3.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Fil d'axe horizontal
-    ctx.strokeStyle = 'rgba(203, 213, 225, 0.55)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(-sp.width / 2, 0);
-    ctx.lineTo(sp.width / 2, 0);
-    ctx.stroke();
-
-    // Halo de rotation rapide (traînée circulaire)
-    if (isSpinning && rt) {
-      ctx.strokeStyle = `rgba(251, 191, 36, ${Math.min(0.85, rt.spinVel / 30)})`;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, sp.width * 0.44, 11, 0, rt.spinAngle, rt.spinAngle + Math.PI * 1.25);
-      ctx.stroke();
-    }
-
-    // Palette basculante recto (or) / verso (chrome)
-    const thickness = Math.max(2.2, Math.abs(cosA) * 14);
-    const offset = Math.sin(rt ? rt.spinAngle : 0) * 3.5;
-    ctx.fillStyle =
-      rt && rt.flash > 0.1
-        ? '#FEF08A'
-        : isSeqActive
-          ? '#34D399'
-          : cosA >= 0
-            ? '#F59E0B'
-            : '#E2E8F0';
-    ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = 1;
-    ctx.fillRect(-sp.width / 2 + 3, -thickness / 2 + offset, sp.width - 6, thickness);
-    ctx.strokeRect(-sp.width / 2 + 3, -thickness / 2 + offset, sp.width - 6, thickness);
-
-    ctx.fillStyle = isSeqActive ? '#6EE7B7' : '#FCD34D';
-    ctx.font = '700 8px "JetBrains Mono", monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText(
-      isSpinning && rt && rt.burstSpins > 0 ? `${sp.label} x${rt.burstSpins}` : sp.label,
-      0,
-      -13,
+    drawThemedSpinner(
+      ctx,
+      dctx,
+      sp,
+      rt ? rt.spinAngle : 0,
+      rt ? rt.spinVel : 0,
+      rt ? rt.burstSpins : 0,
+      rt ? rt.flash : 0,
+      isLocked,
+      isSeqActive,
     );
-    ctx.restore();
 
     drawActivationBadge(ctx, sim, sp.id, sp.activation, sp.x, sp.y + 16, isEditor);
 
@@ -499,106 +294,37 @@ export function renderPinballFrame(
     }
   }
 
-  // Murs du châssis & rails
-  ctx.save();
-  ctx.strokeStyle = theme.railColor;
-  ctx.lineWidth = 4;
-  ctx.lineCap = 'round';
-  for (const seg of sim.cabinetSegments) {
-    ctx.beginPath();
-    ctx.moveTo(seg.x1, seg.y1);
-    ctx.lineTo(seg.x2, seg.y2);
-    ctx.stroke();
-  }
-
+  // 6. Murs du châssis & rails custom 2.5D
   const anyGateClosed = sim.balls.some((b) => b.gateClosed);
-  ctx.strokeStyle = anyGateClosed ? theme.accentColor : 'rgba(148, 163, 184, 0.35)';
-  ctx.lineWidth = 2.5;
-  ctx.setLineDash(anyGateClosed ? [] : [4, 4]);
-  ctx.beginPath();
-  ctx.moveTo(416, 196);
-  ctx.lineTo(444, 138);
-  ctx.stroke();
-  ctx.restore();
+  drawThemedCabinetWalls(ctx, dctx, sim.cabinetSegments, anyGateClosed, table.walls);
 
-  // Plots caoutchouc
+  // 7. Plots 3D
   for (const op of sim.outlanePosts) {
-    ctx.save();
-    ctx.fillStyle = theme.accentColor;
-    ctx.strokeStyle = '#F8FAFC';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(op.x, op.y, op.radius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
+    drawThemedPost(ctx, dctx, op.x, op.y, op.radius, true);
   }
   for (const post of posts) {
-    ctx.save();
-    ctx.fillStyle = theme.bumperColor;
-    ctx.strokeStyle = '#F8FAFC';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(post.x, post.y, post.radius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
+    drawThemedPost(ctx, dctx, post.x, post.y, post.radius, false);
   }
 
-  // Slingshots
+  // 8. Slingshots classiques 3D
   for (let i = 0; i < table.slingshots.length; i++) {
-    const s = table.slingshots[i];
-    const rt = sim.slingshots[i];
-    ctx.save();
-    ctx.fillStyle = rt.flash > 0.1 ? `${theme.accentColor}66` : 'rgba(30, 41, 59, 0.9)';
-    ctx.strokeStyle = rt.flash > 0.1 ? '#FEF3C7' : theme.accentColor;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(s.x1, s.y1);
-    ctx.lineTo(s.x2, s.y2);
-    ctx.lineTo(s.x3, s.y3);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
+    drawThemedSlingshot(ctx, dctx, table.slingshots[i], sim.slingshots[i].flash);
   }
 
-  // Cibles abattables
+  // 9. Cibles abattables 3D
   for (let i = 0; i < table.targets.length; i++) {
     const t = table.targets[i];
     const rt = sim.targets[i];
-    const isLocked = !isEditor && Boolean(t.activation?.enabled) && (sim.elementActivationTimers[t.id] ?? 0) <= 0;
-    const isSeqActive = !isEditor && Boolean(t.activation?.enabled) && (sim.elementActivationTimers[t.id] ?? 0) > 0;
-    ctx.save();
-    if (isLocked) ctx.globalAlpha = 0.42;
-    ctx.translate(t.x, t.y);
-    ctx.rotate(t.angle);
-    if (rt.isDown) {
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.5)';
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
-      ctx.lineWidth = 1;
-      ctx.fillRect(-t.width / 2, -t.height / 2, t.width, t.height);
-      ctx.strokeRect(-t.width / 2, -t.height / 2, t.width, t.height);
-    } else {
-      ctx.fillStyle = rt.flash > 0.1 ? '#FFFFFF' : isSeqActive ? '#34D399' : theme.targetColor;
-      ctx.strokeStyle = isSeqActive ? '#A7F3D0' : '#F8FAFC';
-      ctx.lineWidth = 1.5;
-      if (isLocked) ctx.setLineDash([3, 2]);
-      ctx.beginPath();
-      ctx.roundRect(-t.width / 2, -t.height / 2, t.width, t.height, 4);
-      ctx.fill();
-      ctx.stroke();
-    }
-    ctx.restore();
+    const isLocked =
+      !isEditor &&
+      Boolean(t.activation?.enabled) &&
+      (sim.elementActivationTimers[t.id] ?? 0) <= 0;
+    const isSeqActive =
+      !isEditor &&
+      Boolean(t.activation?.enabled) &&
+      (sim.elementActivationTimers[t.id] ?? 0) > 0;
 
-    if (t.label) {
-      ctx.save();
-      ctx.fillStyle = rt.isDown ? 'rgba(148,163,184,0.45)' : '#E2E8F0';
-      ctx.font = '700 8px "JetBrains Mono", monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText(t.label, t.x + (t.x < 220 ? -15 : 15), t.y + 3);
-      ctx.restore();
-    }
+    drawThemedTarget(ctx, dctx, t, rt.isDown, rt.flash, isLocked, isSeqActive);
 
     drawActivationBadge(ctx, sim, t.id, t.activation, t.x, t.y - t.height / 2 - 8, isEditor);
 
@@ -613,117 +339,34 @@ export function renderPinballFrame(
     }
   }
 
-  // Bumpers (Rond, Carré, Triangle, Slingshot — avec halo Supercharge configurable)
+  // 10. Bumpers 3D (Rond, Carré, Triangle, Slingshot) par thème
   const bumperSurged = sim.bumperSurgeTimer > 0;
   for (let i = 0; i < table.bumpers.length; i++) {
     const b = table.bumpers[i];
     const rt = sim.bumpers[i];
-    const shape = b.shape ?? 'round';
-    const scale = 1 + rt.flash * 0.14;
-    const isLocked = !isEditor && Boolean(b.activation?.enabled) && (sim.elementActivationTimers[b.id] ?? 0) <= 0;
-    const isSeqActive = !isEditor && Boolean(b.activation?.enabled) && (sim.elementActivationTimers[b.id] ?? 0) > 0;
+    const isLocked =
+      !isEditor &&
+      Boolean(b.activation?.enabled) &&
+      (sim.elementActivationTimers[b.id] ?? 0) <= 0;
+    const isSeqActive =
+      !isEditor &&
+      Boolean(b.activation?.enabled) &&
+      (sim.elementActivationTimers[b.id] ?? 0) > 0;
+    const poly = getBumperPolygonVertices(b);
 
-    ctx.save();
-    if (isLocked) ctx.globalAlpha = 0.42;
+    drawThemedBumper(
+      ctx,
+      dctx,
+      b,
+      poly,
+      rt.flash,
+      bumperSurged,
+      sim.bumperSurgeFactor,
+      isLocked,
+      isSeqActive,
+    );
 
-    if (shape === 'round') {
-      ctx.translate(b.x, b.y);
-      ctx.scale(scale, scale);
-
-      if (bumperSurged || isSeqActive) {
-        ctx.strokeStyle = isSeqActive ? '#34D399' : '#38BDF8';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.arc(0, 0, b.radius + 4, 0, Math.PI * 2);
-        ctx.stroke();
-      } else if (isLocked) {
-        ctx.strokeStyle = '#94A3B8';
-        ctx.lineWidth = 1.8;
-        ctx.setLineDash([4, 3]);
-        ctx.beginPath();
-        ctx.arc(0, 0, b.radius + 4, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-
-      ctx.fillStyle = rt.flash > 0.1 ? '#FEF3C7' : bumperSurged ? '#0EA5E9' : theme.bumperColor;
-      ctx.beginPath();
-      ctx.arc(0, 0, b.radius, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#0F172A';
-      ctx.beginPath();
-      ctx.arc(0, 0, b.radius * 0.72, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = rt.flash > 0.1 ? '#FFFFFF' : bumperSurged ? '#7DD3FC' : theme.accentColor;
-      ctx.beginPath();
-      ctx.arc(0, 0, b.radius * 0.45, 0, Math.PI * 2);
-      ctx.fill();
-
-      if (b.label) {
-        ctx.fillStyle = '#0F172A';
-        ctx.font = '700 9px "JetBrains Mono", monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(bumperSurged ? `${sim.bumperSurgeFactor}x` : b.label, 0, 0.5);
-      }
-    } else {
-      const poly = getBumperPolygonVertices(b);
-      if (bumperSurged || isSeqActive) {
-        ctx.strokeStyle = isSeqActive ? '#34D399' : '#38BDF8';
-        ctx.lineWidth = 2.5;
-        tracePolygonPath(ctx, poly, b.x, b.y, scale * 1.16);
-        ctx.stroke();
-      } else if (isLocked) {
-        ctx.strokeStyle = '#94A3B8';
-        ctx.lineWidth = 1.8;
-        ctx.setLineDash([4, 3]);
-        tracePolygonPath(ctx, poly, b.x, b.y, scale * 1.14);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-
-      ctx.fillStyle =
-        rt.flash > 0.1
-          ? '#FEF3C7'
-          : bumperSurged
-            ? '#0EA5E9'
-            : shape === 'slingshot'
-              ? theme.accentColor
-              : theme.bumperColor;
-      ctx.strokeStyle = rt.flash > 0.1 ? '#FFFFFF' : '#F8FAFC';
-      ctx.lineWidth = 2;
-      tracePolygonPath(ctx, poly, b.x, b.y, scale);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#0F172A';
-      tracePolygonPath(ctx, poly, b.x, b.y, scale * 0.72);
-      ctx.fill();
-
-      ctx.fillStyle =
-        rt.flash > 0.1
-          ? '#FFFFFF'
-          : bumperSurged
-            ? '#7DD3FC'
-            : shape === 'slingshot'
-              ? theme.bumperColor
-              : theme.accentColor;
-      tracePolygonPath(ctx, poly, b.x, b.y, scale * 0.45);
-      ctx.fill();
-
-      if (b.label) {
-        ctx.fillStyle = '#0F172A';
-        ctx.font = '700 8px "JetBrains Mono", monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(bumperSurged ? `${sim.bumperSurgeFactor}x` : b.label, b.x, b.y + 0.5);
-      }
-    }
-    ctx.restore();
-
-    drawActivationBadge(ctx, sim, b.id, b.activation, b.x, b.y - b.radius - 10, isEditor);
+    drawActivationBadge(ctx, sim, b.id, b.activation, b.x, b.y - b.radius - 11, isEditor);
 
     if (highlights && !isLocked) {
       if (highlights.jackpotIds.has(b.id)) {
@@ -736,83 +379,75 @@ export function renderPinballFrame(
     }
   }
 
-  // Voyant Sauve-Bille entre les deux batteurs
+  // 11. Voyant Sauve-Bille entre les batteurs
   if (sim.ballSaverTimer > 0) {
     const blink = Math.floor(sim.elapsedSeconds * 6) % 2 === 0;
     ctx.save();
+    if (blink) {
+      ctx.shadowColor = '#34D399';
+      ctx.shadowBlur = 14;
+    }
     ctx.fillStyle = blink ? '#34D399' : 'rgba(52, 211, 153, 0.35)';
-    ctx.strokeStyle = '#6EE7B7';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#A7F3D0';
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.arc(222, 744, 11, 0, Math.PI * 2);
+    ctx.arc(222, 744, 11.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#064E3B';
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#022C22';
     ctx.font = '700 8px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('SB', 222, 744);
+    ctx.fillText('SB', 222, 744.5);
     ctx.restore();
   }
 
-  // Ressort du lanceur (plunger)
-  const plungerTopY = table.plunger.y + sim.plungerCharge * 22;
-  ctx.save();
-  ctx.strokeStyle = '#94A3B8';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  const coils = 6;
-  const springBottom = 748;
-  for (let c = 0; c <= coils; c++) {
-    const sy = plungerTopY + ((springBottom - plungerTopY) * c) / coils;
-    const sx = table.plunger.x + (c % 2 === 0 ? -9 : 9);
-    if (c === 0) ctx.moveTo(table.plunger.x, plungerTopY);
-    else ctx.lineTo(sx, sy);
-  }
-  ctx.stroke();
+  // 12. Lanceur 3D thématisé
+  drawThemedPlunger(ctx, dctx, table.plunger.x, table.plunger.y, sim.plungerCharge);
 
-  ctx.fillStyle = sim.plungerCharge > 0.05 ? theme.accentColor : '#CBD5E1';
-  ctx.beginPath();
-  ctx.roundRect(table.plunger.x - 12, plungerTopY - 4, 24, 8, 3);
-  ctx.fill();
-  ctx.restore();
-
-  // Batteurs principaux + Batteurs supérieurs
+  // 13. Batteurs principaux & supérieurs 3D par thème
   const tilted = sim.tiltTimer > 0;
-  drawFlipper(
+  drawThemedFlipper(
     ctx,
+    dctx,
     table.flippers.leftX,
     table.flippers.y,
     sim.leftFlipperAngle,
     table.flippers.length,
-    theme.accentColor,
     tilted,
   );
-  drawFlipper(
+  drawThemedFlipper(
     ctx,
+    dctx,
     table.flippers.rightX,
     table.flippers.y,
     sim.rightFlipperAngle,
     table.flippers.length,
-    theme.accentColor,
     tilted,
   );
   for (const uf of sim.upperFlippers) {
-    drawFlipper(ctx, uf.x, uf.y, uf.angle, uf.length, theme.targetColor, tilted, true);
+    drawThemedFlipper(ctx, dctx, uf.x, uf.y, uf.angle, uf.length, tilted, true);
   }
 
-  // Rampes filaires dessinées au-dessus du plateau (architecture surélevée)
+  // 14. Rampes filaires 3D surélevées avec pylônes
   for (let i = 0; i < ramps.length; i++) {
     const r = ramps[i];
     const rt = sim.ramps[i];
     const { cx, cy } = getRampControlPoint(r);
-    const isLocked = !isEditor && Boolean(r.activation?.enabled) && (sim.elementActivationTimers[r.id] ?? 0) <= 0;
-    const isSeqActive = !isEditor && Boolean(r.activation?.enabled) && (sim.elementActivationTimers[r.id] ?? 0) > 0;
+    const isLocked =
+      !isEditor &&
+      Boolean(r.activation?.enabled) &&
+      (sim.elementActivationTimers[r.id] ?? 0) <= 0;
+    const isSeqActive =
+      !isEditor &&
+      Boolean(r.activation?.enabled) &&
+      (sim.elementActivationTimers[r.id] ?? 0) > 0;
     const active = Boolean((rt && rt.flash > 0.1) || isSeqActive);
 
     ctx.save();
     if (isLocked) ctx.globalAlpha = 0.42;
-    drawWireformRamp(ctx, r.x, r.y, cx, cy, r.exitX, r.exitY, r.radius, r.label, active);
+    drawThemedWireformRamp(ctx, dctx, r.x, r.y, cx, cy, r.exitX, r.exitY, r.radius, r.label, active);
     ctx.restore();
 
     drawActivationBadge(ctx, sim, r.id, r.activation, r.x, r.y - r.radius - 10, isEditor);
@@ -828,49 +463,81 @@ export function renderPinballFrame(
     }
   }
 
-  // Particules pooled
+  // 15. Particules
   for (const p of sim.particles) {
     if (!p.active) continue;
     const alpha = Math.max(0, p.life / p.maxLife);
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.fillStyle = p.color;
+    ctx.shadowColor = p.color;
+    ctx.shadowBlur = 6;
     ctx.beginPath();
     ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
 
-  // Billes chromées (les billes sur rampe apparaissent légèrement plus grosses et surélevées)
+  // 16. Billes acier chromé 3D (avec ombre dynamique d'élévation & reflet du thème)
   for (const ball of sim.balls) {
     const elevated = Boolean(ball.rampTraversal);
     const drawRadius = elevated ? ball.radius * 1.18 : ball.radius;
-    const shadowOffset = elevated ? 7 : 3;
+    const shadowOffset = elevated ? 9 : 3.5;
+    const speed = Math.hypot(ball.vx, ball.vy);
+
     ctx.save();
-    ctx.fillStyle = elevated ? 'rgba(0, 0, 0, 0.55)' : 'rgba(0, 0, 0, 0.45)';
+    if (!isEditor && !ball.capturedInScoopId && speed > 280) {
+      const trailLen = Math.min(28, speed * 0.032);
+      const nx = ball.vx / speed;
+      const ny = ball.vy / speed;
+      const tx = ball.x - nx * trailLen;
+      const ty = ball.y - ny * trailLen;
+      const trailGrad = ctx.createLinearGradient(ball.x, ball.y, tx, ty);
+      trailGrad.addColorStop(
+        0,
+        sim.multiballActive ? 'rgba(253, 224, 71, 0.42)' : `${theme.accentColor}58`,
+      );
+      trailGrad.addColorStop(1, 'transparent');
+      ctx.strokeStyle = trailGrad;
+      ctx.lineWidth = drawRadius * 1.45;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(ball.x, ball.y);
+      ctx.lineTo(tx, ty);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = elevated ? 'rgba(0, 0, 0, 0.6)' : 'rgba(0, 0, 0, 0.5)';
     ctx.beginPath();
-    ctx.arc(ball.x + shadowOffset * 0.7, ball.y + shadowOffset, drawRadius, 0, Math.PI * 2);
+    ctx.arc(ball.x + shadowOffset * 0.72, ball.y + shadowOffset, drawRadius, 0, Math.PI * 2);
     ctx.fill();
 
     const ballGrad = ctx.createRadialGradient(
-      ball.x - 3,
-      ball.y - 3,
-      1.5,
+      ball.x - drawRadius * 0.34,
+      ball.y - drawRadius * 0.34,
+      1.2,
       ball.x,
       ball.y,
       drawRadius,
     );
     ballGrad.addColorStop(0, '#FFFFFF');
-    ballGrad.addColorStop(0.5, sim.multiballActive ? '#FDE68A' : '#CBD5E1');
-    ballGrad.addColorStop(1, sim.multiballActive ? '#D97706' : '#475569');
+    ballGrad.addColorStop(0.28, sim.multiballActive ? '#FEF08A' : '#F8FAFC');
+    ballGrad.addColorStop(0.68, sim.multiballActive ? '#F59E0B' : '#94A3B8');
+    ballGrad.addColorStop(1, sim.multiballActive ? '#92400E' : '#334155');
     ctx.fillStyle = ballGrad;
     ctx.beginPath();
     ctx.arc(ball.x, ball.y, drawRadius, 0, Math.PI * 2);
     ctx.fill();
+
+    ctx.strokeStyle = `${theme.railColor}66`;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(ball.x, ball.y, drawRadius - 0.8, 0.4, 2.2);
+    ctx.stroke();
     ctx.restore();
   }
 
-  // Textes flottants de points & combos
+  // 17. Textes flottants
   for (const c of sim.callouts) {
     if (!c.active) continue;
     const alpha = Math.min(1, (c.life / c.maxLife) * 1.4);
@@ -878,13 +545,24 @@ export function renderPinballFrame(
     ctx.globalAlpha = alpha;
     ctx.font = '700 13px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.9)';
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(9, 13, 22, 0.95)';
+    ctx.lineWidth = 3.5;
     ctx.strokeText(c.text, c.x, c.y);
     ctx.fillStyle = c.color;
     ctx.fillText(c.text, c.x, c.y);
     ctx.restore();
   }
+
+  // 18. Vitre supérieure du flipper (léger reflet diagonal 3D)
+  ctx.save();
+  const glassSheen = ctx.createLinearGradient(0, 0, PLAYFIELD_WIDTH, PLAYFIELD_HEIGHT * 0.65);
+  glassSheen.addColorStop(0, 'rgba(255, 255, 255, 0.05)');
+  glassSheen.addColorStop(0.35, 'rgba(255, 255, 255, 0.012)');
+  glassSheen.addColorStop(0.6, 'transparent');
+  glassSheen.addColorStop(1, 'rgba(255, 255, 255, 0.02)');
+  ctx.fillStyle = glassSheen;
+  ctx.fillRect(0, 0, PLAYFIELD_WIDTH, PLAYFIELD_HEIGHT);
+  ctx.restore();
 
   if (!isEditor) {
     const waitingInShooter = sim.balls.some(
@@ -892,7 +570,7 @@ export function renderPinballFrame(
     );
     if (waitingInShooter) {
       ctx.save();
-      ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.9)';
       ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = 'right';
       ctx.fillText('Espace / ↓ pour lancer', 404, 492);
@@ -945,7 +623,6 @@ export function renderEditorPreview(
     ctx.arc(r.x, r.y, r.radius + 7, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Poignée glissable de COURBE et SORTIE de la rampe
     ctx.setLineDash([]);
     ctx.fillStyle = '#F59E0B';
     ctx.strokeStyle = '#FFFFFF';
@@ -982,7 +659,6 @@ export function renderEditorPreview(
     ctx.arc(sc.x, sc.y, sc.radius + 7, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Flèche de direction d'éjection du Trou Lock
     const norm = Math.hypot(sc.ejectVx, sc.ejectVy) || 1;
     const ax = sc.x + (sc.ejectVx / norm) * 44;
     const ay = sc.y + (sc.ejectVy / norm) * 44;
@@ -1021,7 +697,6 @@ export function renderEditorPreview(
   }
   const w = table.walls.find((item) => item.id === selectedId);
   if (w) {
-    // Deux poignées glissables A et B pour orienter et redimensionner le mur librement
     ctx.setLineDash([]);
     ctx.fillStyle = '#38BDF8';
     ctx.strokeStyle = '#FFFFFF';

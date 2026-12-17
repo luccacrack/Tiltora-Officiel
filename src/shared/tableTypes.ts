@@ -15,48 +15,76 @@ export interface TableTheme {
   targetColor: string;
 }
 
+export type TableThemeId = 'neon' | 'desert' | 'ocean' | 'red-horror';
+
 export const TABLE_THEMES: TableTheme[] = [
   {
-    id: 'brass-obsidian',
-    name: 'Laiton & Obsidienne',
-    surfaceColor: '#121824',
-    surfaceSecondary: '#192233',
+    id: 'neon',
+    name: 'Néon',
+    surfaceColor: '#0A071E',
+    surfaceSecondary: '#150E36',
+    accentColor: '#EC4899',
+    railColor: '#22D3EE',
+    bumperColor: '#06B6D4',
+    targetColor: '#F472B6',
+  },
+  {
+    id: 'desert',
+    name: 'Désert',
+    surfaceColor: '#24180C',
+    surfaceSecondary: '#3D2814',
     accentColor: '#F59E0B',
-    railColor: '#94A3B8',
-    bumperColor: '#D97706',
-    targetColor: '#38BDF8',
-  },
-  {
-    id: 'emerald-walnut',
-    name: 'Tapis Émeraude',
-    surfaceColor: '#0E241C',
-    surfaceSecondary: '#143328',
-    accentColor: '#34D399',
-    railColor: '#CBD5E1',
-    bumperColor: '#F59E0B',
+    railColor: '#E6B972',
+    bumperColor: '#2DD4BF',
     targetColor: '#FBBF24',
   },
   {
-    id: 'crimson-steel',
-    name: 'Acier & Rubis',
-    surfaceColor: '#1B131B',
-    surfaceSecondary: '#271A27',
-    accentColor: '#F43F5E',
-    railColor: '#CBD5E1',
+    id: 'ocean',
+    name: 'Océan',
+    surfaceColor: '#061822',
+    surfaceSecondary: '#0C2D3E',
+    accentColor: '#22D3EE',
+    railColor: '#99F6E4',
     bumperColor: '#FB7185',
-    targetColor: '#FBBF24',
+    targetColor: '#FDE047',
   },
   {
-    id: 'cobalt-classic',
-    name: 'Cobalt Arcade',
-    surfaceColor: '#0F1A2E',
-    surfaceSecondary: '#162542',
-    accentColor: '#38BDF8',
-    railColor: '#E2E8F0',
-    bumperColor: '#0EA5E9',
-    targetColor: '#F59E0B',
+    id: 'red-horror',
+    name: 'Red Horror',
+    surfaceColor: '#11070A',
+    surfaceSecondary: '#220B12',
+    accentColor: '#EF4444',
+    railColor: '#FCA5A5',
+    bumperColor: '#DC2626',
+    targetColor: '#F97316',
   },
 ];
+
+const LEGACY_THEME_ID_MAP: Record<string, TableThemeId> = {
+  'cobalt-classic': 'neon',
+  'emerald-walnut': 'desert',
+  'brass-obsidian': 'desert',
+  'crimson-steel': 'red-horror',
+};
+
+export function resolveThemeId(themeId?: string | null): TableThemeId {
+  if (!themeId) return 'neon';
+  if (
+    themeId === 'neon' ||
+    themeId === 'desert' ||
+    themeId === 'ocean' ||
+    themeId === 'red-horror'
+  ) {
+    return themeId;
+  }
+  return LEGACY_THEME_ID_MAP[themeId] ?? 'neon';
+}
+
+export function resolveTableTheme(theme?: Partial<TableTheme> | string | null): TableTheme {
+  const rawId = typeof theme === 'string' ? theme : theme?.id;
+  const id = resolveThemeId(rawId);
+  return TABLE_THEMES.find((t) => t.id === id) ?? TABLE_THEMES[0];
+}
 
 export type BumperShape = 'round' | 'square' | 'triangle' | 'slingshot';
 
@@ -474,6 +502,7 @@ export function normalizeTableData(raw: PinballTableData): PinballTableData {
   };
   const baseWithArrays: PinballTableData = {
     ...raw,
+    theme: resolveTableTheme(raw.theme),
     ramps,
     spinners,
     scoops,
@@ -690,7 +719,7 @@ export const INITIAL_SEED_TABLES: SeedTableDefinition[] = [
     bonusThreshold: 25_000_000,
     difficulty: 'Difficile',
     tableData: {
-      ...createDefaultBaseTableData(0),
+      ...createDefaultBaseTableData(3),
       physics: {
         gravity: 755,
         elasticity: 0.72,
@@ -915,7 +944,7 @@ export const INITIAL_SEED_TABLES: SeedTableDefinition[] = [
     bonusThreshold: 1_000_000_000,
     difficulty: 'Facile',
     tableData: {
-      ...createDefaultBaseTableData(3),
+      ...createDefaultBaseTableData(0),
       physics: {
         gravity: 665,
         elasticity: 0.78,

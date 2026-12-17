@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   INITIAL_SEED_TABLES,
+  TABLE_THEMES,
   computeTableSignature,
   createDefaultBaseTableData,
+  normalizeTableData,
+  resolveTableTheme,
   validateTableData,
 } from '../shared/tableTypes';
 import {
@@ -563,5 +566,36 @@ test('validateTableData rejects activatable elements with empty trigger lists', 
   table.ramps![0].activation.triggerElementIds = [table.targets[0].id];
   assert.equal(validateTableData(table), null);
 });
+
+test('TABLE_THEMES exposes Neon, Desert, Ocean, Red Horror and legacy themes resolve cleanly', () => {
+  assert.deepEqual(
+    TABLE_THEMES.map((t) => t.id),
+    ['neon', 'desert', 'ocean', 'red-horror'],
+  );
+
+  assert.equal(resolveTableTheme('cobalt-classic').id, 'neon');
+  assert.equal(resolveTableTheme('emerald-walnut').id, 'desert');
+  assert.equal(resolveTableTheme('brass-obsidian').id, 'desert');
+  assert.equal(resolveTableTheme('crimson-steel').id, 'red-horror');
+
+  const legacyTable = createDefaultBaseTableData(0);
+  const sigBefore = computeTableSignature(legacyTable, 'Moyenne');
+  legacyTable.theme = {
+    ...legacyTable.theme,
+    id: 'brass-obsidian',
+    name: 'Laiton & Obsidienne',
+  };
+  const normalized = normalizeTableData(legacyTable);
+  assert.equal(normalized.theme.id, 'desert');
+  assert.equal(computeTableSignature(normalized, 'Moyenne'), sigBefore);
+
+  for (const seed of INITIAL_SEED_TABLES) {
+    assert.equal(validateTableData(seed.tableData), null, `Seed table ${seed.name} should be valid`);
+    const sim = createPinballSimulation(seed.tableData);
+    stepPinballSimulation(sim, 1 / 60, idleInput);
+    assert.equal(sim.isGameOver, false);
+  }
+});
+
 
 

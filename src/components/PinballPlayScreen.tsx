@@ -41,6 +41,7 @@ import {
 } from '../game/physics';
 import { renderPinballFrame } from '../game/renderer';
 import { pinballSound } from '../game/sound';
+import { getThemeVisualMeta } from '../game/themeArt';
 import {
   createMotionNudgeTracker,
   evaluateMotionNudge,
@@ -143,6 +144,10 @@ export function PinballPlayScreen({
   onProfileUpdated,
 }: PinballPlayScreenProps) {
   const normalizedData = useMemo(() => normalizeTableData(table.tableData), [table.tableData]);
+  const themeMeta = useMemo(
+    () => getThemeVisualMeta(normalizedData.theme.id),
+    [normalizedData.theme.id],
+  );
   const ruleOptionsMap = useMemo(() => {
     const map = new Map<string, string>();
     for (const opt of getAllRuleTargetOptions(normalizedData)) {
@@ -719,7 +724,7 @@ export function PinballPlayScreen({
         {/* Colonne Plateau + Commandes (tient intégralement dans 100dvh sur mobile) */}
         <div className="relative mx-auto w-full max-w-[480px] h-[calc(100dvh-16px)] lg:h-auto flex flex-col gap-1.5 lg:gap-2.5">
           {/* Barre HUD Arcade Mobile (masquée sur desktop car le panneau latéral est affiché) */}
-          <div className="lg:hidden shrink-0 rounded-xl border border-slate-800 bg-[#131823] px-2.5 py-1.5 shadow-lg">
+          <div className="lg:hidden shrink-0 rounded-xl border border-slate-800/90 arcade-surface px-2.5 py-1.5 shadow-lg">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
@@ -744,10 +749,10 @@ export function PinballPlayScreen({
                 </button>
               </div>
 
-              <div className="min-w-0 text-center">
+              <div className={`min-w-0 text-center ${themeMeta.dmdPanelClass} rounded-lg px-3 py-0.5`}>
                 <p
                   data-testid="mobile-hud-score"
-                  className="text-lg font-bold font-mono-num text-white leading-tight truncate"
+                  className={`text-lg font-bold font-mono-num ${themeMeta.dmdScoreClass} leading-tight truncate`}
                 >
                   {formatScore(hudScore)}
                 </p>
@@ -849,7 +854,9 @@ export function PinballPlayScreen({
             )}
           </div>
 
-          <div className="relative flex-1 min-h-0 lg:flex-initial flex items-center justify-center rounded-xl border-2 border-slate-700/80 bg-[#111622] p-1 lg:p-1.5 shadow-2xl mx-auto w-full">
+          <div
+            className={`relative flex-1 min-h-0 lg:flex-initial flex items-center justify-center rounded-xl border-2 ${themeMeta.bezelClass} p-1.5 lg:p-2 mx-auto w-full`}
+          >
             <canvas
               ref={canvasRef}
               width={PLAYFIELD_WIDTH}
@@ -859,21 +866,28 @@ export function PinballPlayScreen({
               onPointerUp={handleCanvasPointerUp}
               onPointerCancel={handleCanvasPointerUp}
               onLostPointerCapture={handleCanvasPointerUp}
-              className="h-full w-auto max-h-full max-w-full lg:h-auto lg:max-h-[calc(100vh-146px)] mx-auto block rounded-lg bg-[#0E131D] aspect-[480/780] touch-none"
+              className="h-full w-auto max-h-full max-w-full lg:h-auto lg:max-h-[calc(100vh-146px)] mx-auto block rounded-lg bg-[#0B0F17] aspect-[480/780] touch-none shadow-[inset_0_0_18px_rgba(0,0,0,0.85)]"
             />
 
             {/* Overlay Démarrage */}
             {screenState === 'title' && (
-              <div className="absolute inset-1 lg:inset-1.5 rounded-lg bg-[#0B0F17]/95 flex flex-col items-center justify-center p-4 sm:p-6 text-center overflow-y-auto">
-                <span className="text-[11px] sm:text-xs font-medium tracking-wider uppercase text-amber-400">
-                  {isTestMode
-                    ? 'Test Éditeur'
-                    : table.isOfficial
-                      ? 'Table Officielle'
-                      : table.isAdminVerified
-                        ? 'Table Vérifiée Admin'
-                        : 'Table Communauté'}
-                </span>
+              <div className="absolute inset-1.5 lg:inset-2 rounded-lg bg-[#080B12]/90 backdrop-blur-sm flex flex-col items-center justify-center p-4 sm:p-6 text-center overflow-y-auto">
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <span className="text-[11px] sm:text-xs font-medium tracking-wider uppercase text-amber-400">
+                    {isTestMode
+                      ? 'Test Éditeur'
+                      : table.isOfficial
+                        ? 'Table Officielle'
+                        : table.isAdminVerified
+                          ? 'Table Vérifiée Admin'
+                          : 'Table Communauté'}
+                  </span>
+                  <span
+                    className={`rounded border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${themeMeta.badgeClass}`}
+                  >
+                    {themeMeta.name}
+                  </span>
+                </div>
                 <h2 className="mt-1.5 sm:mt-2 text-2xl sm:text-3xl font-bold text-white">
                   {table.name}
                 </h2>
@@ -1141,7 +1155,7 @@ export function PinballPlayScreen({
             mobileMissionsOpen
               ? 'fixed inset-0 z-50 overflow-y-auto bg-[#0B0E14]/95 p-4 flex flex-col gap-4'
               : 'hidden'
-          } lg:static lg:flex lg:flex-col lg:gap-4 lg:rounded-xl lg:border lg:border-slate-800 lg:bg-[#131823] lg:p-6`}
+          } lg:static lg:flex lg:flex-col lg:gap-4 lg:rounded-xl lg:border lg:border-slate-800/90 lg:arcade-surface lg:p-6`}
         >
           {mobileMissionsOpen && (
             <div className="lg:hidden flex items-center justify-between border-b border-slate-800 pb-3">
@@ -1204,11 +1218,11 @@ export function PinballPlayScreen({
             </div>
           </div>
 
-          {/* Score principal + états actifs */}
-          <div>
+          {/* Score principal + états actifs (Afficheur DMD thématisé) */}
+          <div className={`${themeMeta.dmdPanelClass} rounded-xl px-4 py-3.5`}>
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
-                Score de la partie
+              <p className={`text-[11px] font-semibold uppercase tracking-wider ${themeMeta.accentTextClass}`}>
+                Afficheur Score · {themeMeta.name}
               </p>
               {hudActiveBalls > 1 && (
                 <span
@@ -1222,7 +1236,7 @@ export function PinballPlayScreen({
             </div>
             <p
               data-testid="hud-score"
-              className="mt-1 text-4xl font-bold font-mono-num text-white tracking-tight"
+              className={`mt-1 text-4xl font-bold font-mono-num ${themeMeta.dmdScoreClass} tracking-tight`}
             >
               {formatScore(hudScore)}
             </p>
@@ -1291,18 +1305,18 @@ export function PinballPlayScreen({
           <div className="grid grid-cols-2 gap-4 border-t border-slate-800 pt-4">
             <div>
               <p className="text-xs uppercase tracking-wider text-slate-400">Bille</p>
-              <div className="mt-1.5 flex items-center gap-2">
+              <div className="mt-1.5 flex items-center gap-2.5">
                 <span className="text-xl font-bold font-mono-num text-white">
                   {hudBall} / 3
                 </span>
-                <div className="flex items-center gap-1" aria-hidden="true">
+                <div className="flex items-center gap-1.5" aria-hidden="true">
                   {[1, 2, 3].map((idx) => (
                     <span
                       key={idx}
-                      className={`w-2.5 h-2.5 rounded-full border ${
+                      className={`w-3.5 h-3.5 rounded-full border transition-all ${
                         idx >= hudBall
-                          ? 'bg-slate-200 border-slate-100'
-                          : 'bg-transparent border-slate-700'
+                          ? 'bg-[radial-gradient(circle_at_30%_30%,#ffffff,#cbd5e1_55%,#475569_100%)] border-slate-300 shadow-[0_0_6px_rgba(241,245,249,0.35)]'
+                          : 'bg-slate-950 border-slate-800'
                       }`}
                     />
                   ))}

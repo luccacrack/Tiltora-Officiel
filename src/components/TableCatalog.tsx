@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Pencil, Play, ShieldCheck, Trash2, Trophy } from 'lucide-react';
+import { Pencil, Play, Plus, ShieldCheck, Trash2, Trophy } from 'lucide-react';
 import {
   canTableGrantBonus,
   formatScore,
@@ -10,8 +10,10 @@ import {
   PLAYFIELD_WIDTH,
   getBumperPolygonVertices,
   getRampControlPoint,
+  resolveTableTheme,
   type PinballTableRecord,
 } from '../shared/tableTypes';
+import { getThemeVisualMeta } from '../game/themeArt';
 import type { PlayerProfile } from '../types/app';
 
 interface TableCatalogProps {
@@ -31,19 +33,23 @@ type CatalogFilter = 'all' | 'official' | 'verified' | 'community';
 
 function MiniPlayfieldPreview({ table }: { table: PinballTableRecord }) {
   const data = table.tableData;
+  const resolvedTheme = resolveTableTheme(data.theme);
+  const themeMeta = getThemeVisualMeta(resolvedTheme.id);
   return (
     <svg
       viewBox={`0 0 ${PLAYFIELD_WIDTH} ${PLAYFIELD_HEIGHT}`}
-      className="w-16 h-26 sm:w-24 sm:h-36 shrink-0 rounded-lg border border-slate-800"
-      style={{ backgroundColor: data.theme.surfaceColor }}
+      className={`w-16 h-26 sm:w-24 sm:h-36 shrink-0 rounded-lg border ${themeMeta.borderGlowClass} shadow-inner`}
+      style={{
+        background: `linear-gradient(180deg, ${resolvedTheme.surfaceColor} 0%, ${resolvedTheme.surfaceSecondary} 55%, ${resolvedTheme.surfaceColor} 100%)`,
+      }}
       aria-hidden="true"
     >
       <path
         d="M 20 640 L 20 220 A 220 220 0 0 1 460 220 L 460 750 M 416 200 L 416 640"
         fill="none"
-        stroke={data.theme.railColor}
+        stroke={resolvedTheme.railColor}
         strokeWidth="6"
-        opacity="0.55"
+        opacity="0.72"
       />
       {data.lanes.map((l) => (
         <rect
@@ -53,18 +59,19 @@ function MiniPlayfieldPreview({ table }: { table: PinballTableRecord }) {
           width={l.width}
           height={l.height}
           rx="6"
-          fill={data.theme.accentColor}
-          opacity="0.45"
+          fill={resolvedTheme.accentColor}
+          opacity="0.58"
         />
       ))}
       {data.slingshots.map((s) => (
         <polygon
           key={s.id}
           points={`${s.x1},${s.y1} ${s.x2},${s.y2} ${s.x3},${s.y3}`}
-          fill={data.theme.accentColor}
-          opacity="0.35"
-          stroke={data.theme.accentColor}
+          fill={resolvedTheme.accentColor}
+          opacity="0.32"
+          stroke={resolvedTheme.accentColor}
           strokeWidth="5"
+          strokeLinejoin="round"
         />
       ))}
       {data.targets.map((t) => (
@@ -75,7 +82,7 @@ function MiniPlayfieldPreview({ table }: { table: PinballTableRecord }) {
           width={t.width}
           height={t.height}
           rx="4"
-          fill={data.theme.targetColor}
+          fill={resolvedTheme.targetColor}
         />
       ))}
       {(data.walls ?? []).map((w) => (
@@ -85,7 +92,7 @@ function MiniPlayfieldPreview({ table }: { table: PinballTableRecord }) {
           y1={w.y1}
           x2={w.x2}
           y2={w.y2}
-          stroke={data.theme.railColor}
+          stroke={resolvedTheme.railColor}
           strokeWidth="7"
           strokeLinecap="round"
         />
@@ -97,11 +104,11 @@ function MiniPlayfieldPreview({ table }: { table: PinballTableRecord }) {
             <path
               d={`M ${r.x} ${r.y} Q ${ctrl.cx} ${ctrl.cy} ${r.exitX} ${r.exitY}`}
               fill="none"
-              stroke="#38BDF8"
+              stroke={resolvedTheme.railColor}
               strokeWidth="7"
-              opacity="0.78"
+              opacity="0.82"
             />
-            <circle cx={r.x} cy={r.y} r={r.radius * 0.85} fill="#0EA5E9" opacity="0.85" />
+            <circle cx={r.x} cy={r.y} r={r.radius * 0.85} fill={resolvedTheme.accentColor} opacity="0.9" />
           </g>
         );
       })}
@@ -109,9 +116,9 @@ function MiniPlayfieldPreview({ table }: { table: PinballTableRecord }) {
         <path
           d={`M 58 536 L 58 636 L ${data.flippers.leftX - 4} ${data.flippers.y - 2} M 378 536 L 378 636 L ${data.flippers.rightX + 4} ${data.flippers.y - 2}`}
           fill="none"
-          stroke={data.theme.railColor}
+          stroke={resolvedTheme.railColor}
           strokeWidth="5"
-          opacity="0.55"
+          opacity="0.62"
         />
       )}
       {(data.scoops ?? []).map((sc) => (
@@ -121,7 +128,7 @@ function MiniPlayfieldPreview({ table }: { table: PinballTableRecord }) {
           cy={sc.y}
           r={sc.radius}
           fill="#090D16"
-          stroke="#A78BFA"
+          stroke={resolvedTheme.accentColor}
           strokeWidth="4"
         />
       ))}
@@ -132,7 +139,7 @@ function MiniPlayfieldPreview({ table }: { table: PinballTableRecord }) {
           y1={sp.y}
           x2={sp.x + sp.width / 2}
           y2={sp.y}
-          stroke="#FBBF24"
+          stroke={resolvedTheme.targetColor}
           strokeWidth="6"
           strokeLinecap="round"
         />
@@ -143,7 +150,7 @@ function MiniPlayfieldPreview({ table }: { table: PinballTableRecord }) {
           cx={p.x}
           cy={p.y}
           r={p.radius}
-          fill={data.theme.bumperColor}
+          fill={resolvedTheme.bumperColor}
           stroke="#F8FAFC"
           strokeWidth="2"
         />
@@ -155,9 +162,10 @@ function MiniPlayfieldPreview({ table }: { table: PinballTableRecord }) {
             <polygon
               key={b.id}
               points={poly.map((p) => `${p.x},${p.y}`).join(' ')}
-              fill={data.theme.bumperColor}
+              fill={resolvedTheme.bumperColor}
               stroke="#F8FAFC"
               strokeWidth="4"
+              strokeLinejoin="round"
             />
           );
         }
@@ -167,7 +175,7 @@ function MiniPlayfieldPreview({ table }: { table: PinballTableRecord }) {
             cx={b.x}
             cy={b.y}
             r={b.radius}
-            fill={data.theme.bumperColor}
+            fill={resolvedTheme.bumperColor}
             stroke="#F8FAFC"
             strokeWidth="4"
           />
@@ -180,7 +188,7 @@ function MiniPlayfieldPreview({ table }: { table: PinballTableRecord }) {
           y1={uf.y}
           x2={uf.side === 'left' ? uf.x + uf.length * 0.88 : uf.x - uf.length * 0.88}
           y2={uf.y + uf.length * 0.44}
-          stroke={data.theme.accentColor}
+          stroke={resolvedTheme.accentColor}
           strokeWidth="12"
           strokeLinecap="round"
         />
@@ -190,7 +198,7 @@ function MiniPlayfieldPreview({ table }: { table: PinballTableRecord }) {
         y1={data.flippers.y}
         x2={data.flippers.leftX + data.flippers.length * 0.9}
         y2={data.flippers.y + 22}
-        stroke={data.theme.accentColor}
+        stroke={resolvedTheme.accentColor}
         strokeWidth="14"
         strokeLinecap="round"
       />
@@ -199,7 +207,7 @@ function MiniPlayfieldPreview({ table }: { table: PinballTableRecord }) {
         y1={data.flippers.y}
         x2={data.flippers.rightX - data.flippers.length * 0.9}
         y2={data.flippers.y + 22}
-        stroke={data.theme.accentColor}
+        stroke={resolvedTheme.accentColor}
         strokeWidth="14"
         strokeLinecap="round"
       />
@@ -244,8 +252,6 @@ export function TableCatalog({
     }
   }, [filter, onlyMine, profile, tables]);
 
-  const featuredTable = tables[0] ?? null;
-
   const handleConfirmDelete = async (tableId: number) => {
     setActionError(null);
     setDeletingId(tableId);
@@ -260,43 +266,7 @@ export function TableCatalog({
   };
 
   return (
-    <div className="space-y-10">
-      {/* Bannière d'ouverture concise */}
-      <section className="grid grid-cols-1 lg:grid-cols-[1fr_auto] gap-5 sm:gap-8 items-center rounded-xl border border-slate-800 bg-[#131823] p-5 sm:p-8">
-        <div className="max-w-2xl">
-          <p className="text-xs font-semibold uppercase tracking-wider text-amber-400">
-            Tournoi asynchrone &amp; Atelier créatif
-          </p>
-          <h1 className="mt-2 text-2xl sm:text-3xl lg:text-4xl font-bold text-white tracking-tight">
-            Choisissez votre flipper, décrochez le palier +3 crédits.
-          </h1>
-          <p className="mt-3 text-sm text-slate-300 leading-relaxed">
-            Chaque partie classée coûte 1 crédit (recharge automatique de +10 crédits toutes les
-            heures, plafond à 20). À 0 crédit, le Mode Libre reste accessible à tout moment.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
-          {featuredTable && (
-            <button
-              type="button"
-              onClick={() => onPlayTable(featuredTable)}
-              className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-amber-500 text-slate-950 font-semibold text-sm hover:bg-amber-400 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Play className="w-4 h-4 fill-current" />
-              <span>Jouer : {featuredTable.name}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onOpenEditor}
-            className="px-4 py-3 rounded-lg border border-slate-700 bg-slate-800/80 text-slate-100 font-medium text-sm hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
-          >
-            Créer une table
-          </button>
-        </div>
-      </section>
-
+    <div className="space-y-6">
       {notice && (
         <div className="rounded-lg border border-amber-500/40 bg-amber-950/35 px-4 py-3 text-xs text-amber-200">
           {notice}
@@ -309,11 +279,16 @@ export function TableCatalog({
         </div>
       )}
 
-      {/* Barre de filtres */}
+      {/* En-tête épuré du catalogue & filtres */}
       <section className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-3">
-            <h2 className="text-xl font-bold text-white">Catalogue des tables</h2>
+            <div>
+              <h1 className="text-2xl font-bold text-white tracking-tight">Catalogue des tables</h1>
+              <p className="text-xs text-slate-400 mt-0.5">
+                1 crédit en Classé (+10 crédits/h, +3 bonus au palier) · Mode Libre gratuit à 0 crédit
+              </p>
+            </div>
             {profile && myTablesCount > 0 && (
               <button
                 type="button"
@@ -329,34 +304,45 @@ export function TableCatalog({
             )}
           </div>
 
-          <div
-            role="tablist"
-            aria-label="Filtrer les tables"
-            className="inline-flex max-w-full overflow-x-auto items-center gap-0.5 sm:gap-1 p-1 rounded-lg bg-[#131823] border border-slate-800"
-          >
-            {(
-              [
-                ['all', 'Toutes'],
-                ['official', 'Officielles'],
-                ['verified', 'Vérifiées Admin'],
-                ['community', 'Communauté'],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={filter === key}
-                onClick={() => setFilter(key)}
-                className={`px-2 sm:px-3.5 py-1.5 rounded-md text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  filter === key
-                    ? 'bg-amber-500 text-slate-950 font-semibold'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-3">
+            <div
+              role="tablist"
+              aria-label="Filtrer les tables"
+              className="inline-flex max-w-full overflow-x-auto items-center gap-0.5 sm:gap-1 p-1 rounded-lg bg-[#131823] border border-slate-800"
+            >
+              {(
+                [
+                  ['all', 'Toutes'],
+                  ['official', 'Officielles'],
+                  ['verified', 'Vérifiées Admin'],
+                  ['community', 'Communauté'],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={filter === key}
+                  onClick={() => setFilter(key)}
+                  className={`px-2 sm:px-3.5 py-1.5 rounded-md text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    filter === key
+                      ? 'bg-amber-500 text-slate-950 font-semibold'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={onOpenEditor}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-700 bg-slate-800/90 text-slate-100 font-medium text-xs hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Créer une table</span>
+            </button>
           </div>
         </div>
 
@@ -387,28 +373,36 @@ export function TableCatalog({
                 : table.isAdminVerified
                   ? 'VÉRIFIÉ ADMIN'
                   : 'COMMUNAUTÉ';
+              const themeMeta = getThemeVisualMeta(table.tableData.theme?.id);
 
               return (
                 <article
                   key={table.id}
-                  className="flex gap-3.5 sm:gap-5 rounded-xl border border-slate-800 bg-[#131823] p-4 sm:p-6 hover:border-slate-700 transition-colors"
+                  className="flex gap-3.5 sm:gap-5 rounded-xl border border-slate-800/90 arcade-surface p-4 sm:p-6 hover:border-amber-500/40 transition-colors"
                 >
                   <MiniPlayfieldPreview table={table} />
 
                   <div className="flex-1 min-w-0 flex flex-col justify-between gap-4">
                     <div>
                       <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`text-[11px] font-semibold tracking-wider uppercase ${
-                            table.isOfficial
-                              ? 'text-amber-400'
-                              : table.isAdminVerified
-                                ? 'text-emerald-400'
-                                : 'text-slate-400'
-                          }`}
-                        >
-                          {statusLabel}
-                        </span>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`text-[11px] font-semibold tracking-wider uppercase whitespace-nowrap ${
+                              table.isOfficial
+                                ? 'text-amber-400'
+                                : table.isAdminVerified
+                                  ? 'text-emerald-400'
+                                  : 'text-slate-400'
+                            }`}
+                          >
+                            {statusLabel}
+                          </span>
+                          <span
+                            className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide whitespace-nowrap ${themeMeta.badgeClass}`}
+                          >
+                            {themeMeta.name}
+                          </span>
+                        </div>
                         <span className="text-xs text-slate-400 whitespace-nowrap">
                           {table.difficulty}
                         </span>

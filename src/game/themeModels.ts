@@ -1,0 +1,1481 @@
+import {
+  PLAYFIELD_HEIGHT,
+  PLAYFIELD_WIDTH,
+  resolveThemeId,
+  type PinballTableData,
+  type TableTheme,
+  type TableThemeId,
+} from '../shared/tableTypes';
+
+export interface ThemeDrawContext {
+  themeId: TableThemeId;
+  theme: TableTheme;
+  elapsed: number;
+  isEditor: boolean;
+}
+
+interface Pt {
+  x: number;
+  y: number;
+}
+
+/**
+ * Trace un polygone aux sommets adoucis (arrondis) pour obtenir des bords
+ * caoutchouc / métal crédibles en 2.5D sur les bumpers carrés, triangles et slingshots.
+ */
+function traceRoundedPolygon(
+  ctx: CanvasRenderingContext2D,
+  vertices: Pt[],
+  cx: number,
+  cy: number,
+  scale = 1,
+  cornerRadius = 5,
+  offsetX = 0,
+  offsetY = 0,
+) {
+  const n = vertices.length;
+  if (n < 3) return;
+  const pts = vertices.map((v) => ({
+    x: cx + (v.x - cx) * scale + offsetX,
+    y: cy + (v.y - cy) * scale + offsetY,
+  }));
+
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    const prev = pts[(i - 1 + n) % n];
+    const curr = pts[i];
+    const next = pts[(i + 1) % n];
+
+    const v1x = prev.x - curr.x;
+    const v1y = prev.y - curr.y;
+    const v2x = next.x - curr.x;
+    const v2y = next.y - curr.y;
+    const len1 = Math.hypot(v1x, v1y) || 1;
+    const len2 = Math.hypot(v2x, v2y) || 1;
+    const r = Math.min(cornerRadius, len1 * 0.32, len2 * 0.32);
+
+    const p1x = curr.x + (v1x / len1) * r;
+    const p1y = curr.y + (v1y / len1) * r;
+    const p2x = curr.x + (v2x / len2) * r;
+    const p2y = curr.y + (v2y / len2) * r;
+
+    if (i === 0) ctx.moveTo(p1x, p1y);
+    else ctx.lineTo(p1x, p1y);
+    ctx.quadraticCurveTo(curr.x, curr.y, p2x, p2y);
+  }
+  ctx.closePath();
+}
+
+function getThemeSkirtColor(themeId: TableThemeId): string {
+  switch (themeId) {
+    case 'desert':
+      return '#5E3B18';
+    case 'ocean':
+      return '#0B4659';
+    case 'red-horror':
+      return '#45090E';
+    default:
+      return '#281452';
+  }
+}
+
+function getThemeCoreDarkColor(themeId: TableThemeId): string {
+  switch (themeId) {
+    case 'desert':
+      return '#1C1108';
+    case 'ocean':
+      return '#05151F';
+    case 'red-horror':
+      return '#140508';
+    default:
+      return '#0B0720';
+  }
+}
+
+function getThemeRubberColor(themeId: TableThemeId): [string, string] {
+  switch (themeId) {
+    case 'desert':
+      return ['#FEF3C7', '#D97706'];
+    case 'ocean':
+      return ['#ECFEFF', '#67E8F9'];
+    case 'red-horror':
+      return ['#FECACA', '#991B1B'];
+    default:
+      return ['#F8FAFC', '#94A3B8'];
+  }
+}
+
+function drawMachinedBolt(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  themeId: TableThemeId,
+) {
+  const g = ctx.createRadialGradient(x - radius * 0.3, y - radius * 0.3, 0.3, x, y, radius);
+  g.addColorStop(0, '#FFFFFF');
+  g.addColorStop(
+    0.55,
+    themeId === 'desert' ? '#FBBF24' : themeId === 'red-horror' ? '#F87171' : '#CBD5E1',
+  );
+  g.addColorStop(1, '#1E293B');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+export function drawThemedPlayfieldBackdrop(
+  ctx: CanvasRenderingContext2D,
+  dctx: ThemeDrawContext,
+  multiballActive: boolean,
+  bumperSurgeTimer: number,
+  multiplier = 1,
+): void {
+  const { themeId, theme, elapsed } = dctx;
+
+  // 1. Surface laquée 2.5D propre & riche (sans photo écrasée en fond)
+  const bgGrad = ctx.createLinearGradient(0, 0, 0, PLAYFIELD_HEIGHT);
+  bgGrad.addColorStop(0, theme.surfaceColor);
+  bgGrad.addColorStop(0.48, theme.surfaceSecondary);
+  bgGrad.addColorStop(1, theme.surfaceColor);
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, PLAYFIELD_WIDTH, PLAYFIELD_HEIGHT);
+
+  // Projecteur zénithal subtil sur le plateau verni
+  const spotGrad = ctx.createRadialGradient(222, 330, 30, 222, 350, 340);
+  spotGrad.addColorStop(0, `${theme.accentColor}1C`);
+  spotGrad.addColorStop(0.55, `${theme.railColor}0C`);
+  spotGrad.addColorStop(1, 'rgba(3, 5, 10, 0.45)');
+  ctx.fillStyle = spotGrad;
+  ctx.fillRect(0, 0, PLAYFIELD_WIDTH, PLAYFIELD_HEIGHT);
+
+  // 2. Sérigraphie plate propre sur le plateau (adaptée à chaque thème, zéro 3D grossière)
+  ctx.save();
+  if (themeId === 'neon') {
+    // Grille synthwave épurée et nette + arcs de piste néon plats sur le plateau
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.1)';
+    ctx.lineWidth = 1;
+    for (let y = 140; y <= 680; y += 36) {
+      ctx.beginPath();
+      ctx.moveTo(24, y);
+      ctx.lineTo(412, y);
+      ctx.stroke();
+    }
+    for (let x = 44; x <= 400; x += 44) {
+      ctx.beginPath();
+      ctx.moveTo(x, 140);
+      ctx.lineTo(x, 680);
+      ctx.stroke();
+    }
+    // Bandes de piste néon vers le haut
+    ctx.strokeStyle = 'rgba(236, 72, 153, 0.24)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(222, 560, 128, Math.PI * 1.12, Math.PI * 1.88);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.26)';
+    ctx.beginPath();
+    ctx.arc(222, 560, 114, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.stroke();
+  } else if (themeId === 'desert') {
+    // Motifs géométriques dorés gravés à plat dans le bois/grès verni
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.14)';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(32, 152, 372, 520);
+    ctx.strokeStyle = 'rgba(45, 212, 191, 0.14)';
+    ctx.strokeRect(38, 158, 360, 508);
+
+    // Rosace solaire centrée à plat sous les inserts
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.2)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(222, 558, 72, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(222, 558, 90, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let r = 0; r < 16; r++) {
+      const a = (r * Math.PI * 2) / 16;
+      ctx.beginPath();
+      ctx.moveTo(222 + Math.cos(a) * 72, 558 + Math.sin(a) * 72);
+      ctx.lineTo(222 + Math.cos(a) * 90, 558 + Math.sin(a) * 90);
+      ctx.stroke();
+    }
+  } else if (themeId === 'ocean') {
+    // Cercles de sonar fins et ondes aquatiques subtiles gravées à plat
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.15)';
+    ctx.lineWidth = 1.2;
+    for (const r of [42, 74, 108, 144]) {
+      ctx.beginPath();
+      ctx.arc(222, 558, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(153, 246, 228, 0.08)';
+    ctx.beginPath();
+    ctx.moveTo(222, 410);
+    ctx.lineTo(222, 680);
+    ctx.moveTo(74, 558);
+    ctx.lineTo(370, 558);
+    ctx.stroke();
+  } else {
+    // Red Horror : Filière gothique sobre + sceau écarlate gravé à plat
+    ctx.strokeStyle = 'rgba(239, 68, 68, 0.14)';
+    ctx.lineWidth = 1.3;
+    ctx.strokeRect(32, 152, 372, 520);
+
+    ctx.strokeStyle = 'rgba(239, 68, 68, 0.22)';
+    ctx.beginPath();
+    ctx.arc(222, 558, 76, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(222, 558, 66, 0, Math.PI * 2);
+    ctx.stroke();
+    // Étoile géométrique discrète
+    ctx.beginPath();
+    for (let i = 0; i <= 5; i++) {
+      const idx = (i * 2) % 5;
+      const a = -Math.PI / 2 + (idx * Math.PI * 2) / 5;
+      const px = 222 + Math.cos(a) * 65;
+      const py = 558 + Math.sin(a) * 65;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  }
+
+  // 3. Inserts rétro-éclairés Pro incrustés au centre du plateau (Multiplicateurs 2X..6X + Chevrons)
+  const multValues = [2, 3, 4, 5, 6];
+  for (let idx = 0; idx < multValues.length; idx++) {
+    const val = multValues[idx];
+    const angle = -Math.PI * 0.78 + (idx / 4) * (Math.PI * 0.56);
+    const ix = 222 + Math.cos(angle) * 58;
+    const iy = 562 + Math.sin(angle) * 58;
+    const lit = multiplier >= val;
+
+    ctx.fillStyle = lit ? theme.accentColor : 'rgba(6, 9, 16, 0.72)';
+    ctx.strokeStyle = lit ? '#FFFFFF' : `${theme.railColor}66`;
+    ctx.lineWidth = lit ? 1.5 : 1.1;
+    if (lit) {
+      ctx.shadowColor = theme.accentColor;
+      ctx.shadowBlur = 10;
+    }
+    ctx.beginPath();
+    ctx.arc(ix, iy, 10.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    ctx.fillStyle = lit ? '#090D16' : 'rgba(226, 232, 240, 0.45)';
+    ctx.font = '700 7.5px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${val}X`, ix, iy + 0.5);
+  }
+
+  // Flèches de tir centrales incrustées
+  for (let c = 0; c < 3; c++) {
+    const cy = 472 - c * 24;
+    const pulse = multiballActive && Math.floor(elapsed * 5 + c) % 2 === 0;
+    ctx.fillStyle = pulse ? '#FDE047' : `${theme.accentColor}26`;
+    ctx.strokeStyle = pulse ? '#FEF08A' : `${theme.accentColor}66`;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(222, cy - 8);
+    ctx.lineTo(234, cy + 5);
+    ctx.lineTo(222, cy + 2);
+    ctx.lineTo(210, cy + 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // 4. Cadre intérieur 2.5D du caisson (ombre portée interne douce sur les bords)
+  ctx.save();
+  const leftEdge = ctx.createLinearGradient(0, 0, 22, 0);
+  leftEdge.addColorStop(0, 'rgba(0,0,0,0.68)');
+  leftEdge.addColorStop(1, 'transparent');
+  ctx.fillStyle = leftEdge;
+  ctx.fillRect(0, 0, 22, PLAYFIELD_HEIGHT);
+
+  const rightEdge = ctx.createLinearGradient(PLAYFIELD_WIDTH, 0, PLAYFIELD_WIDTH - 22, 0);
+  rightEdge.addColorStop(0, 'rgba(0,0,0,0.68)');
+  rightEdge.addColorStop(1, 'transparent');
+  ctx.fillStyle = rightEdge;
+  ctx.fillRect(PLAYFIELD_WIDTH - 22, 0, 22, PLAYFIELD_HEIGHT);
+
+  const topEdge = ctx.createLinearGradient(0, 0, 0, 26);
+  topEdge.addColorStop(0, 'rgba(0,0,0,0.72)');
+  topEdge.addColorStop(1, 'transparent');
+  ctx.fillStyle = topEdge;
+  ctx.fillRect(0, 0, PLAYFIELD_WIDTH, 26);
+  ctx.restore();
+
+  // 5. Halo d'état de jeu (Multibille / Surtension)
+  if (multiballActive || bumperSurgeTimer > 0) {
+    const pulseGlow = ctx.createRadialGradient(225, 290, 16, 225, 290, 210);
+    pulseGlow.addColorStop(
+      0,
+      multiballActive ? 'rgba(251, 191, 36, 0.22)' : 'rgba(56, 189, 248, 0.2)',
+    );
+    pulseGlow.addColorStop(1, 'transparent');
+    ctx.fillStyle = pulseGlow;
+    ctx.fillRect(20, 80, 396, 400);
+  }
+
+  // 6. Couloir de lancement encastré 2.5D
+  ctx.save();
+  ctx.fillStyle = 'rgba(4, 7, 13, 0.72)';
+  ctx.fillRect(417, 198, 44, 564);
+  ctx.strokeStyle = `${theme.railColor}33`;
+  ctx.lineWidth = 1;
+  for (let tickY = 250; tickY <= 700; tickY += 36) {
+    const isMajor = (tickY - 250) % 72 === 0;
+    ctx.beginPath();
+    ctx.moveTo(422, tickY);
+    ctx.lineTo(isMajor ? 434 : 428, tickY);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+export function drawThemedApronAndOutlanes(
+  ctx: CanvasRenderingContext2D,
+  dctx: ThemeDrawContext,
+  outlanesEnabled: boolean,
+  kickbackLit: boolean,
+): void {
+  const { themeId, theme, elapsed } = dctx;
+  ctx.save();
+
+  // Ombre portée du tablier 2.5D
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.56)';
+  ctx.beginPath();
+  ctx.moveTo(20, 694);
+  ctx.lineTo(130, 766);
+  ctx.lineTo(20, 766);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(416, 694);
+  ctx.lineTo(314, 766);
+  ctx.lineTo(416, 766);
+  ctx.closePath();
+  ctx.fill();
+
+  // Plaque métallique laquée 2.5D
+  const apronGradL = ctx.createLinearGradient(20, 698, 126, 766);
+  apronGradL.addColorStop(0, getThemeSkirtColor(themeId));
+  apronGradL.addColorStop(1, getThemeCoreDarkColor(themeId));
+  ctx.fillStyle = apronGradL;
+  ctx.strokeStyle = theme.railColor;
+  ctx.lineWidth = 1.8;
+
+  ctx.beginPath();
+  ctx.moveTo(20, 698);
+  ctx.lineTo(126, 766);
+  ctx.lineTo(20, 766);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(416, 698);
+  ctx.lineTo(318, 766);
+  ctx.lineTo(416, 766);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Liseré accent & rivets sur le tablier
+  ctx.strokeStyle = theme.accentColor;
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(26, 712);
+  ctx.lineTo(108, 761);
+  ctx.moveTo(410, 712);
+  ctx.lineTo(336, 761);
+  ctx.stroke();
+
+  drawMachinedBolt(ctx, 30, 756, 2.4, themeId);
+  drawMachinedBolt(ctx, 406, 756, 2.4, themeId);
+  ctx.restore();
+
+  if (outlanesEnabled) {
+    ctx.save();
+    ctx.fillStyle = `${theme.accentColor}14`;
+    ctx.fillRect(21, 540, 36, 155);
+    ctx.fillRect(379, 540, 36, 155);
+
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.36)';
+    ctx.font = '700 7px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('OUT', 39, 608);
+    ctx.fillText('OUT', 397, 608);
+
+    if (kickbackLit) {
+      const blink = 0.65 + 0.35 * Math.sin(elapsed * 8);
+      ctx.fillStyle = `rgba(52, 211, 153, ${0.32 * blink})`;
+      ctx.fillRect(22, 646, 35, 36);
+      ctx.strokeStyle = '#34D399';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(26, 672);
+      ctx.lineTo(39, 654);
+      ctx.lineTo(52, 672);
+      ctx.stroke();
+      ctx.fillStyle = '#6EE7B7';
+      ctx.font = '700 7px "JetBrains Mono", monospace';
+      ctx.fillText('KICK', 39, 684);
+    }
+    ctx.restore();
+  }
+}
+
+export function drawThemedCabinetWalls(
+  ctx: CanvasRenderingContext2D,
+  dctx: ThemeDrawContext,
+  segments: Array<{ x1: number; y1: number; x2: number; y2: number }>,
+  anyGateClosed: boolean,
+  customWalls: PinballTableData['walls'],
+): void {
+  const { themeId, theme } = dctx;
+  ctx.save();
+  ctx.lineCap = 'round';
+
+  // Passe 1 : Ombre portée douce 2.5D
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.58)';
+  ctx.lineWidth = 9.5;
+  for (const seg of segments) {
+    ctx.beginPath();
+    ctx.moveTo(seg.x1 + 1.5, seg.y1 + 4.5);
+    ctx.lineTo(seg.x2 + 1.5, seg.y2 + 4.5);
+    ctx.stroke();
+  }
+
+  // Passe 2 : Flanc d'épaisseur 2.5D
+  ctx.strokeStyle = getThemeSkirtColor(themeId);
+  ctx.lineWidth = 7.4;
+  for (const seg of segments) {
+    ctx.beginPath();
+    ctx.moveTo(seg.x1, seg.y1 + 2.2);
+    ctx.lineTo(seg.x2, seg.y2 + 2.2);
+    ctx.stroke();
+  }
+
+  // Passe 3 : Rail supérieur poli
+  ctx.strokeStyle = themeId === 'red-horror' ? '#B91C1C' : theme.railColor;
+  ctx.lineWidth = 4.6;
+  for (const seg of segments) {
+    ctx.beginPath();
+    ctx.moveTo(seg.x1, seg.y1);
+    ctx.lineTo(seg.x2, seg.y2);
+    ctx.stroke();
+  }
+
+  // Passe 4 : Reflet spéculaire net
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.62)';
+  ctx.lineWidth = 1.3;
+  for (const seg of segments) {
+    ctx.beginPath();
+    ctx.moveTo(seg.x1, seg.y1 - 1.1);
+    ctx.lineTo(seg.x2, seg.y2 - 1.1);
+    ctx.stroke();
+  }
+
+  // Plots de fixation 2.5D aux extrémités des murs custom
+  for (const w of customWalls) {
+    drawMachinedBolt(ctx, w.x1, w.y1, 3.2, themeId);
+    drawMachinedBolt(ctx, w.x2, w.y2, 3.2, themeId);
+  }
+
+  // Porte à sens unique du lanceur
+  ctx.strokeStyle = anyGateClosed ? theme.accentColor : 'rgba(226, 232, 240, 0.45)';
+  ctx.lineWidth = 2.6;
+  ctx.setLineDash(anyGateClosed ? [] : [4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(416, 196);
+  ctx.lineTo(444, 138);
+  ctx.stroke();
+  ctx.restore();
+}
+
+export function drawThemedPost(
+  ctx: CanvasRenderingContext2D,
+  dctx: ThemeDrawContext,
+  x: number,
+  y: number,
+  radius: number,
+  isOutlanePost: boolean,
+): void {
+  const { themeId, theme } = dctx;
+  const [rubLight, rubDark] = getThemeRubberColor(themeId);
+  ctx.save();
+
+  // Ombre 2.5D
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.54)';
+  ctx.beginPath();
+  ctx.ellipse(x + 1.5, y + 4.2, radius + 0.8, radius * 0.92, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Fût cylindrique 2.5D
+  ctx.fillStyle = getThemeSkirtColor(themeId);
+  ctx.beginPath();
+  ctx.arc(x, y + 2.4, radius, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Bague caoutchouc + dôme supérieur
+  const collarGrad = ctx.createLinearGradient(x - radius, y - radius, x + radius, y + radius);
+  collarGrad.addColorStop(0, rubLight);
+  collarGrad.addColorStop(1, rubDark);
+  ctx.fillStyle = collarGrad;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = isOutlanePost ? theme.accentColor : theme.bumperColor;
+  ctx.beginPath();
+  ctx.arc(x, y, radius * 0.68, 0, Math.PI * 2);
+  ctx.fill();
+
+  drawMachinedBolt(ctx, x, y, radius * 0.36, themeId);
+  ctx.restore();
+}
+
+export function drawThemedLane(
+  ctx: CanvasRenderingContext2D,
+  dctx: ThemeDrawContext,
+  lane: PinballTableData['lanes'][number],
+  lit: boolean,
+  flash: number,
+  isLocked: boolean,
+  isSeqActive: boolean,
+  isSkillTarget: boolean,
+): void {
+  const { themeId, theme, elapsed } = dctx;
+  const skillPulse = isSkillTarget && Math.floor(elapsed * 6) % 2 === 0;
+  const active = lit || flash > 0.1 || skillPulse || isSeqActive;
+
+  ctx.save();
+  if (isLocked) ctx.globalAlpha = 0.42;
+
+  // Mini séparateurs 2.5D chromés à gauche et droite du couloir
+  for (const sideX of [lane.x - lane.width / 2 - 4, lane.x + lane.width / 2 + 4]) {
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+    ctx.lineWidth = 4.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(sideX + 1, lane.y - lane.height * 0.42 + 2.5);
+    ctx.lineTo(sideX + 1, lane.y + lane.height * 0.42 + 2.5);
+    ctx.stroke();
+
+    ctx.strokeStyle = theme.railColor;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(sideX, lane.y - lane.height * 0.42);
+    ctx.lineTo(sideX, lane.y + lane.height * 0.42);
+    ctx.stroke();
+  }
+
+  // Insert acrylique rétro-éclairé incrusté dans le bois
+  if (active || isSkillTarget) {
+    ctx.shadowColor = isSkillTarget ? '#FDE047' : isSeqActive ? '#34D399' : theme.accentColor;
+    ctx.shadowBlur = 12;
+  }
+
+  const insertGrad = ctx.createRadialGradient(lane.x, lane.y - 2, 1, lane.x, lane.y, lane.width * 0.65);
+  if (isSkillTarget) {
+    insertGrad.addColorStop(0, skillPulse ? '#FEF08A' : '#78350F');
+    insertGrad.addColorStop(1, '#451A03');
+  } else if (isSeqActive) {
+    insertGrad.addColorStop(0, '#6EE7B7');
+    insertGrad.addColorStop(1, '#065F46');
+  } else if (active) {
+    insertGrad.addColorStop(0, '#FFFFFF');
+    insertGrad.addColorStop(0.45, theme.accentColor);
+    insertGrad.addColorStop(1, getThemeSkirtColor(themeId));
+  } else {
+    insertGrad.addColorStop(0, getThemeSkirtColor(themeId));
+    insertGrad.addColorStop(1, getThemeCoreDarkColor(themeId));
+  }
+
+  ctx.fillStyle = insertGrad;
+  ctx.strokeStyle = isSkillTarget
+    ? '#FDE047'
+    : isSeqActive
+      ? '#34D399'
+      : active
+        ? '#FFFFFF'
+        : `${theme.railColor}80`;
+  ctx.lineWidth = active || isSkillTarget ? 1.8 : 1.4;
+  if (isLocked) ctx.setLineDash([3, 3]);
+
+  ctx.beginPath();
+  ctx.roundRect(
+    lane.x - lane.width / 2 + 2,
+    lane.y - lane.height / 2 + 1,
+    lane.width - 4,
+    lane.height - 2,
+    7,
+  );
+  ctx.fill();
+  ctx.stroke();
+
+  // Reflet verre de l'insert
+  ctx.shadowBlur = 0;
+  ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
+  ctx.beginPath();
+  ctx.roundRect(
+    lane.x - lane.width / 2 + 5,
+    lane.y - lane.height / 2 + 3,
+    lane.width - 10,
+    lane.height * 0.35,
+    4,
+  );
+  ctx.fill();
+
+  ctx.fillStyle = active && !isSkillTarget ? '#090D16' : isSkillTarget ? '#FEF08A' : '#E2E8F0';
+  ctx.font = '700 11px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(lane.label, lane.x, lane.y + 1);
+
+  if (isSkillTarget) {
+    ctx.font = '700 7px "JetBrains Mono", monospace';
+    ctx.fillStyle = '#FDE047';
+    ctx.fillText('SKILL', lane.x, lane.y - 20);
+  }
+  ctx.restore();
+}
+
+export function drawThemedScoop(
+  ctx: CanvasRenderingContext2D,
+  dctx: ThemeDrawContext,
+  sc: NonNullable<PinballTableData['scoops']>[number],
+  flash: number,
+  isLocked: boolean,
+  isSeqActive: boolean,
+): void {
+  const { themeId, theme } = dctx;
+  const active = flash > 0.1;
+  ctx.save();
+  if (isLocked) ctx.globalAlpha = 0.45;
+
+  // Collerette métallique encastrée 2.5D autour du trou
+  const rimGrad = ctx.createLinearGradient(
+    sc.x - sc.radius - 4,
+    sc.y - sc.radius - 4,
+    sc.x + sc.radius + 4,
+    sc.y + sc.radius + 4,
+  );
+  rimGrad.addColorStop(0, '#F8FAFC');
+  rimGrad.addColorStop(0.5, theme.railColor);
+  rimGrad.addColorStop(1, getThemeSkirtColor(themeId));
+
+  ctx.fillStyle = rimGrad;
+  ctx.beginPath();
+  ctx.arc(sc.x, sc.y, sc.radius + 4, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Puits conique 2.5D creusé
+  const pitGrad = ctx.createRadialGradient(sc.x + 2, sc.y + 3, 1, sc.x, sc.y, sc.radius);
+  pitGrad.addColorStop(0, '#010205');
+  pitGrad.addColorStop(0.72, getThemeCoreDarkColor(themeId));
+  pitGrad.addColorStop(1, getThemeSkirtColor(themeId));
+
+  ctx.fillStyle = pitGrad;
+  ctx.strokeStyle = active ? '#FDE047' : isSeqActive ? '#34D399' : theme.accentColor;
+  ctx.lineWidth = active || isSeqActive ? 2.6 : 1.8;
+  if (isLocked) ctx.setLineDash([3, 3]);
+  ctx.beginPath();
+  ctx.arc(sc.x, sc.y, sc.radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Anneau LED intérieur du trou Lock
+  ctx.setLineDash([]);
+  ctx.strokeStyle = isSeqActive ? '#6EE7B7' : `${theme.accentColor}AA`;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.arc(sc.x, sc.y, sc.radius * 0.56, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Flèche d'éjection incrustée
+  ctx.fillStyle = '#F8FAFC';
+  ctx.font = '700 8px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(sc.label, sc.x, sc.y + sc.radius + 10);
+  ctx.restore();
+}
+
+export function drawThemedSpinner(
+  ctx: CanvasRenderingContext2D,
+  dctx: ThemeDrawContext,
+  sp: NonNullable<PinballTableData['spinners']>[number],
+  spinAngle: number,
+  spinVel: number,
+  burstSpins: number,
+  flash: number,
+  isLocked: boolean,
+  isSeqActive: boolean,
+): void {
+  const { themeId, theme } = dctx;
+  const cosA = Math.cos(spinAngle);
+  const isSpinning = spinVel > 0.5;
+
+  ctx.save();
+  if (isLocked) ctx.globalAlpha = 0.42;
+  ctx.translate(sp.x, sp.y);
+  ctx.rotate(sp.angle);
+
+  // Ombre des poteaux
+  ctx.fillStyle = 'rgba(0,0,0,0.48)';
+  ctx.beginPath();
+  ctx.arc(-sp.width / 2 + 1, 3, 4.2, 0, Math.PI * 2);
+  ctx.arc(sp.width / 2 + 1, 3, 4.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  drawMachinedBolt(ctx, -sp.width / 2, 0, 4.2, themeId);
+  drawMachinedBolt(ctx, sp.width / 2, 0, 4.2, themeId);
+
+  ctx.strokeStyle = 'rgba(226, 232, 240, 0.78)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(-sp.width / 2, 0);
+  ctx.lineTo(sp.width / 2, 0);
+  ctx.stroke();
+
+  if (isSpinning) {
+    ctx.strokeStyle = theme.accentColor;
+    ctx.globalAlpha = Math.min(0.85, spinVel / 24);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, sp.width * 0.46, 12, 0, spinAngle, spinAngle + Math.PI * 1.3);
+    ctx.stroke();
+    ctx.globalAlpha = isLocked ? 0.42 : 1;
+  }
+
+  // Pale acrylique/métal 2.5D en rotation
+  const thickness = Math.max(2.8, Math.abs(cosA) * 14);
+  const offset = Math.sin(spinAngle) * 3.5;
+  const bladeGrad = ctx.createLinearGradient(0, -thickness / 2 + offset, 0, thickness / 2 + offset);
+  if (flash > 0.1) {
+    bladeGrad.addColorStop(0, '#FFFFFF');
+    bladeGrad.addColorStop(1, '#FEF08A');
+  } else if (isSeqActive) {
+    bladeGrad.addColorStop(0, '#A7F3D0');
+    bladeGrad.addColorStop(1, '#059669');
+  } else if (cosA >= 0) {
+    bladeGrad.addColorStop(0, '#FFFFFF');
+    bladeGrad.addColorStop(0.45, theme.accentColor);
+    bladeGrad.addColorStop(1, getThemeSkirtColor(themeId));
+  } else {
+    bladeGrad.addColorStop(0, '#F8FAFC');
+    bladeGrad.addColorStop(0.5, theme.railColor);
+    bladeGrad.addColorStop(1, '#334155');
+  }
+
+  ctx.fillStyle = bladeGrad;
+  ctx.strokeStyle = '#F8FAFC';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.roundRect(-sp.width / 2 + 3, -thickness / 2 + offset, sp.width - 6, thickness, 2.5);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = isSeqActive ? '#6EE7B7' : '#F8FAFC';
+  ctx.font = '700 8px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(
+    isSpinning && burstSpins > 0 ? `${sp.label} x${burstSpins}` : sp.label,
+    0,
+    -13,
+  );
+  ctx.restore();
+}
+
+export function drawThemedTarget(
+  ctx: CanvasRenderingContext2D,
+  dctx: ThemeDrawContext,
+  t: PinballTableData['targets'][number],
+  isDown: boolean,
+  flash: number,
+  isLocked: boolean,
+  isSeqActive: boolean,
+): void {
+  const { themeId, theme } = dctx;
+  ctx.save();
+  if (isLocked) ctx.globalAlpha = 0.42;
+  ctx.translate(t.x, t.y);
+  ctx.rotate(t.angle);
+
+  if (isDown) {
+    ctx.fillStyle = 'rgba(4, 7, 13, 0.85)';
+    ctx.strokeStyle = `${theme.railColor}48`;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.roundRect(-t.width / 2, -t.height / 2, t.width, t.height, 3);
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    // Ombre portée 2.5D
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.56)';
+    ctx.beginPath();
+    ctx.roundRect(-t.width / 2 + 2.5, -t.height / 2 + 4.5, t.width, t.height, 4);
+    ctx.fill();
+
+    // Base verticale extrudée 2.5D
+    ctx.fillStyle = getThemeSkirtColor(themeId);
+    ctx.beginPath();
+    ctx.roundRect(-t.width / 2 + 0.5, -t.height / 2 + 2.5, t.width, t.height, 4);
+    ctx.fill();
+
+    // Face supérieure brillante biseautée
+    const faceGrad = ctx.createLinearGradient(-t.width / 2, -t.height / 2, t.width / 2, t.height / 2);
+    if (flash > 0.1) {
+      faceGrad.addColorStop(0, '#FFFFFF');
+      faceGrad.addColorStop(1, '#FEF08A');
+    } else if (isSeqActive) {
+      faceGrad.addColorStop(0, '#A7F3D0');
+      faceGrad.addColorStop(1, '#10B981');
+    } else {
+      faceGrad.addColorStop(0, '#FFFFFF');
+      faceGrad.addColorStop(0.28, theme.targetColor);
+      faceGrad.addColorStop(1, theme.accentColor);
+    }
+
+    ctx.fillStyle = faceGrad;
+    ctx.strokeStyle = isSeqActive ? '#A7F3D0' : '#F8FAFC';
+    ctx.lineWidth = 1.5;
+    if (isLocked) ctx.setLineDash([3, 2]);
+    ctx.beginPath();
+    ctx.roundRect(-t.width / 2, -t.height / 2, t.width, t.height, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Liseré interne lumineux cohérent avec les bumpers
+    ctx.fillStyle = getThemeCoreDarkColor(themeId);
+    ctx.beginPath();
+    ctx.roundRect(-t.width * 0.24, -t.height * 0.32, t.width * 0.48, t.height * 0.64, 2);
+    ctx.fill();
+
+    ctx.fillStyle = flash > 0.1 ? '#FFFFFF' : theme.railColor;
+    ctx.beginPath();
+    ctx.roundRect(-t.width * 0.12, -t.height * 0.22, t.width * 0.24, t.height * 0.44, 1);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  if (t.label) {
+    ctx.save();
+    ctx.fillStyle = isDown ? 'rgba(148,163,184,0.45)' : '#E2E8F0';
+    ctx.font = '700 8px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(t.label, t.x + (t.x < 220 ? -16 : 16), t.y + 3);
+    ctx.restore();
+  }
+}
+
+/**
+ * Dessine un Slingshot 2.5D complet (3 plots chromés + bande élastique caoutchouc + plateau acrylique rétro-éclairé).
+ */
+function drawProSlingshotAssembly(
+  ctx: CanvasRenderingContext2D,
+  dctx: ThemeDrawContext,
+  vertices: [Pt, Pt, Pt],
+  cx: number,
+  cy: number,
+  flash: number,
+  label?: string,
+  extraOffsetY = 0,
+) {
+  const { themeId, theme } = dctx;
+  const [rubLight, rubDark] = getThemeRubberColor(themeId);
+  const scale = 1 + flash * 0.08;
+
+  // 1. Ombre portée 2.5D
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.54)';
+  traceRoundedPolygon(ctx, vertices, cx, cy, scale, 7, 2, 5 + extraOffsetY);
+  ctx.fill();
+
+  // 2. Flanc vertical extrudé 2.5D
+  ctx.fillStyle = getThemeSkirtColor(themeId);
+  traceRoundedPolygon(ctx, vertices, cx, cy, scale, 7, 0, 2.5 + extraOffsetY);
+  ctx.fill();
+
+  // 3. Bande caoutchouc périphérique tendue autour des 3 plots
+  const rubGrad = ctx.createLinearGradient(cx - 25, cy - 25, cx + 25, cy + 25);
+  rubGrad.addColorStop(0, flash > 0.1 ? '#FFFFFF' : rubLight);
+  rubGrad.addColorStop(1, flash > 0.1 ? '#FDE047' : rubDark);
+  ctx.fillStyle = rubGrad;
+  traceRoundedPolygon(ctx, vertices, cx, cy, scale, 7, 0, extraOffsetY);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // 4. Corps acrylique supérieur coloré biseauté
+  const plateGrad = ctx.createLinearGradient(cx - 20, cy - 20, cx + 20, cy + 20);
+  if (flash > 0.1) {
+    plateGrad.addColorStop(0, '#FFFFFF');
+    plateGrad.addColorStop(1, '#FEF08A');
+  } else {
+    plateGrad.addColorStop(0, theme.accentColor);
+    plateGrad.addColorStop(0.55, theme.bumperColor);
+    plateGrad.addColorStop(1, getThemeSkirtColor(themeId));
+  }
+  ctx.fillStyle = plateGrad;
+  traceRoundedPolygon(ctx, vertices, cx, cy, scale * 0.84, 5, 0, extraOffsetY);
+  ctx.fill();
+
+  // 5. Puits interne rétro-éclairé + liseré brillant
+  ctx.fillStyle = getThemeCoreDarkColor(themeId);
+  traceRoundedPolygon(ctx, vertices, cx, cy, scale * 0.62, 4, 0, extraOffsetY);
+  ctx.fill();
+
+  ctx.fillStyle = flash > 0.1 ? '#FFFFFF' : `${theme.accentColor}CC`;
+  traceRoundedPolygon(ctx, vertices, cx, cy, scale * 0.4, 3, 0, extraOffsetY);
+  ctx.fill();
+
+  // 6. Plots chromés vissés aux 3 sommets
+  for (const v of vertices) {
+    const vx = cx + (v.x - cx) * scale * 0.78;
+    const vy = cy + (v.y - cy) * scale * 0.78 + extraOffsetY;
+    drawMachinedBolt(ctx, vx, vy, 2.7, themeId);
+  }
+
+  if (label) {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '700 8px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+    ctx.lineWidth = 2.4;
+    ctx.strokeText(label, cx, cy + extraOffsetY + 0.5);
+    ctx.fillText(label, cx, cy + extraOffsetY + 0.5);
+  }
+}
+
+export function drawThemedSlingshot(
+  ctx: CanvasRenderingContext2D,
+  dctx: ThemeDrawContext,
+  s: PinballTableData['slingshots'][number],
+  flash: number,
+): void {
+  const cx = (s.x1 + s.x2 + s.x3) / 3;
+  const cy = (s.y1 + s.y2 + s.y3) / 3;
+  ctx.save();
+  drawProSlingshotAssembly(
+    ctx,
+    dctx,
+    [
+      { x: s.x1, y: s.y1 },
+      { x: s.x2, y: s.y2 },
+      { x: s.x3, y: s.y3 },
+    ],
+    cx,
+    cy,
+    flash,
+  );
+  ctx.restore();
+}
+
+export function drawThemedBumper(
+  ctx: CanvasRenderingContext2D,
+  dctx: ThemeDrawContext,
+  b: PinballTableData['bumpers'][number],
+  poly: Pt[],
+  flash: number,
+  bumperSurged: boolean,
+  bumperSurgeFactor: number,
+  isLocked: boolean,
+  isSeqActive: boolean,
+): void {
+  const { themeId, theme } = dctx;
+  const shape = b.shape ?? 'round';
+  const scale = 1 + flash * 0.14;
+  const liftY = -2.5 - flash * 3.5;
+  const [rubLight, rubDark] = getThemeRubberColor(themeId);
+  const labelText = bumperSurged ? `${bumperSurgeFactor}x` : b.label;
+
+  ctx.save();
+  if (isLocked) ctx.globalAlpha = 0.42;
+
+  if (shape === 'round') {
+    ctx.translate(b.x, b.y);
+    ctx.scale(scale, scale);
+
+    if (flash > 0.05) {
+      ctx.strokeStyle = `${theme.accentColor}`;
+      ctx.globalAlpha = flash * 0.85;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(0, liftY, b.radius + (1 - flash) * 14, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = isLocked ? 0.42 : 1;
+    }
+
+    // Ombre portée au sol
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.56)';
+    ctx.beginPath();
+    ctx.ellipse(2, 5.5, b.radius + 1.5, b.radius * 0.94, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Fût 2.5D vertical
+    ctx.fillStyle = getThemeSkirtColor(themeId);
+    ctx.beginPath();
+    ctx.arc(0, 2.5, b.radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (bumperSurged || isSeqActive) {
+      ctx.strokeStyle = isSeqActive ? '#34D399' : '#38BDF8';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(0, liftY, b.radius + 4.5, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (isLocked) {
+      ctx.strokeStyle = '#94A3B8';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.arc(0, liftY, b.radius + 4.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    ctx.translate(0, liftY);
+
+    // Bague extérieure caoutchouc/métal biseautée (identique aux batteurs et carrés/triangles)
+    const rimGrad = ctx.createRadialGradient(-b.radius * 0.28, -b.radius * 0.28, 2, 0, 0, b.radius);
+    rimGrad.addColorStop(0, '#FFFFFF');
+    rimGrad.addColorStop(0.58, flash > 0.1 ? '#FEF08A' : rubLight);
+    rimGrad.addColorStop(1, rubDark);
+    ctx.fillStyle = rimGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, b.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    // Gorge sombre interne
+    ctx.fillStyle = getThemeCoreDarkColor(themeId);
+    ctx.beginPath();
+    ctx.arc(0, 0, b.radius * 0.76, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Dôme acrylique rétro-éclairé
+    const capGrad = ctx.createRadialGradient(-b.radius * 0.2, -b.radius * 0.22, 1, 0, 0, b.radius * 0.62);
+    capGrad.addColorStop(0, '#FFFFFF');
+    capGrad.addColorStop(
+      0.38,
+      flash > 0.1 ? '#FEF08A' : bumperSurged ? '#38BDF8' : theme.accentColor,
+    );
+    capGrad.addColorStop(0.82, bumperSurged ? '#0284C7' : theme.bumperColor);
+    capGrad.addColorStop(1, getThemeSkirtColor(themeId));
+    ctx.fillStyle = capGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, b.radius * 0.62, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Motif discret propre au thème sur le dôme
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.lineWidth = 1;
+    if (themeId === 'neon') {
+      ctx.beginPath();
+      ctx.arc(0, 0, b.radius * 0.38, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (themeId === 'desert') {
+      for (let a = 0; a < 6; a++) {
+        const ang = (a * Math.PI) / 3;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(ang) * b.radius * 0.36, Math.sin(ang) * b.radius * 0.36);
+        ctx.lineTo(Math.cos(ang) * b.radius * 0.58, Math.sin(ang) * b.radius * 0.58);
+        ctx.stroke();
+      }
+    } else if (themeId === 'ocean') {
+      ctx.beginPath();
+      ctx.arc(-b.radius * 0.12, -b.radius * 0.14, b.radius * 0.22, 0.2, Math.PI * 1.1);
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(-b.radius * 0.24, 0);
+      ctx.lineTo(b.radius * 0.24, 0);
+      ctx.moveTo(0, -b.radius * 0.24);
+      ctx.lineTo(0, b.radius * 0.24);
+      ctx.stroke();
+    }
+
+    // Reflet de verre supérieur
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
+    ctx.beginPath();
+    ctx.ellipse(-b.radius * 0.14, -b.radius * 0.28, b.radius * 0.34, b.radius * 0.16, -0.35, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (labelText) {
+      ctx.fillStyle = '#090D16';
+      ctx.font = '700 8.5px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(labelText, 0, 0.5);
+    }
+  } else if (shape === 'slingshot' && poly.length >= 3) {
+    if (bumperSurged || isSeqActive) {
+      ctx.strokeStyle = isSeqActive ? '#34D399' : '#38BDF8';
+      ctx.lineWidth = 2.4;
+      traceRoundedPolygon(ctx, poly, b.x, b.y, scale * 1.15, 7, 0, liftY);
+      ctx.stroke();
+    }
+    drawProSlingshotAssembly(
+      ctx,
+      dctx,
+      [poly[0], poly[1], poly[2]],
+      b.x,
+      b.y,
+      flash,
+      labelText,
+      liftY,
+    );
+  } else {
+    // Carré & Triangle : MÊME niveau de finition 2.5D premium (bords arrondis, bague caoutchouc, gorge sombre, dôme brillant, rivets)
+    const cornerR = shape === 'square' ? 6.5 : 7;
+
+    if (flash > 0.05) {
+      ctx.strokeStyle = theme.accentColor;
+      ctx.globalAlpha = flash * 0.8;
+      ctx.lineWidth = 2.4;
+      traceRoundedPolygon(ctx, poly, b.x, b.y, scale + (1 - flash) * 0.32, cornerR, 0, liftY);
+      ctx.stroke();
+      ctx.globalAlpha = isLocked ? 0.42 : 1;
+    }
+
+    if (bumperSurged || isSeqActive) {
+      ctx.strokeStyle = isSeqActive ? '#34D399' : '#38BDF8';
+      ctx.lineWidth = 2.4;
+      traceRoundedPolygon(ctx, poly, b.x, b.y, scale * 1.15, cornerR, 0, liftY);
+      ctx.stroke();
+    } else if (isLocked) {
+      ctx.strokeStyle = '#94A3B8';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([4, 3]);
+      traceRoundedPolygon(ctx, poly, b.x, b.y, scale * 1.14, cornerR, 0, liftY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // 1. Ombre portée au sol
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.56)';
+    traceRoundedPolygon(ctx, poly, b.x, b.y, scale * 1.03, cornerR, 2, 5.5);
+    ctx.fill();
+
+    // 2. Flanc vertical extrudé 2.5D
+    ctx.fillStyle = getThemeSkirtColor(themeId);
+    traceRoundedPolygon(ctx, poly, b.x, b.y, scale, cornerR, 0, 2.5);
+    ctx.fill();
+
+    // 3. Bague extérieure caoutchouc/métal biseautée
+    const outerGrad = ctx.createLinearGradient(
+      b.x - b.radius,
+      b.y - b.radius,
+      b.x + b.radius,
+      b.y + b.radius,
+    );
+    outerGrad.addColorStop(0, '#FFFFFF');
+    outerGrad.addColorStop(0.55, flash > 0.1 ? '#FEF08A' : rubLight);
+    outerGrad.addColorStop(1, rubDark);
+    ctx.fillStyle = outerGrad;
+    traceRoundedPolygon(ctx, poly, b.x, b.y, scale, cornerR, 0, liftY);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    // 4. Gorge sombre interne
+    ctx.fillStyle = getThemeCoreDarkColor(themeId);
+    traceRoundedPolygon(ctx, poly, b.x, b.y, scale * 0.78, cornerR * 0.75, 0, liftY);
+    ctx.fill();
+
+    // 5. Plaque supérieure acrylique brillante & rétro-éclairée
+    const coreGrad = ctx.createRadialGradient(
+      b.x - b.radius * 0.2,
+      b.y + liftY - b.radius * 0.2,
+      1,
+      b.x,
+      b.y + liftY,
+      b.radius * 0.72,
+    );
+    coreGrad.addColorStop(0, '#FFFFFF');
+    coreGrad.addColorStop(
+      0.42,
+      flash > 0.1 ? '#FEF08A' : bumperSurged ? '#38BDF8' : theme.accentColor,
+    );
+    coreGrad.addColorStop(0.85, bumperSurged ? '#0284C7' : theme.bumperColor);
+    coreGrad.addColorStop(1, getThemeSkirtColor(themeId));
+    ctx.fillStyle = coreGrad;
+    traceRoundedPolygon(ctx, poly, b.x, b.y, scale * 0.65, cornerR * 0.6, 0, liftY);
+    ctx.fill();
+
+    // 6. Rivets chromés aux sommets du châssis
+    for (const v of poly) {
+      const rx = b.x + (v.x - b.x) * scale * 0.72;
+      const ry = b.y + (v.y - b.y) * scale * 0.72 + liftY;
+      drawMachinedBolt(ctx, rx, ry, 2.1, themeId);
+    }
+
+    if (labelText) {
+      ctx.fillStyle = '#090D16';
+      ctx.font = '700 8px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(labelText, b.x, b.y + liftY + 0.5);
+    }
+  }
+  ctx.restore();
+}
+
+export function drawThemedFlipper(
+  ctx: CanvasRenderingContext2D,
+  dctx: ThemeDrawContext,
+  pivotX: number,
+  pivotY: number,
+  angle: number,
+  length: number,
+  tilted: boolean,
+  isUpper = false,
+): void {
+  const { themeId, theme } = dctx;
+  const [rubLight, rubDark] = getThemeRubberColor(themeId);
+  const tipX = pivotX + Math.cos(angle) * length;
+  const tipY = pivotY + Math.sin(angle) * length;
+  const rPivot = isUpper ? 7 : 8.8;
+  const rTip = isUpper ? 4.4 : 5.4;
+  const perpAngle = angle + Math.PI / 2;
+  const pxCos = Math.cos(perpAngle);
+  const pxSin = Math.sin(perpAngle);
+
+  const traceBatBody = (offsetY = 0, shrink = 0) => {
+    const rp = Math.max(2, rPivot - shrink);
+    const rt = Math.max(1.5, rTip - shrink);
+    ctx.beginPath();
+    ctx.arc(pivotX, pivotY + offsetY, rp, angle + Math.PI / 2, angle - Math.PI / 2, false);
+    ctx.lineTo(tipX + pxCos * rt, tipY + pxSin * rt + offsetY);
+    ctx.arc(tipX, tipY + offsetY, rt, angle - Math.PI / 2, angle + Math.PI / 2, false);
+    ctx.closePath();
+  };
+
+  ctx.save();
+  // 1. Ombre portée douce 2.5D
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+  traceBatBody(5, -0.5);
+  ctx.fill();
+
+  // 2. Flanc vertical extrudé 2.5D
+  ctx.fillStyle = getThemeSkirtColor(themeId);
+  traceBatBody(2.5, 0);
+  ctx.fill();
+
+  // 3. Bague caoutchouc biseautée (cohérente avec les bumpers et slingshots)
+  const sleeveGrad = ctx.createLinearGradient(pivotX, pivotY - rPivot, tipX, tipY + rTip);
+  sleeveGrad.addColorStop(0, tilted ? '#64748B' : rubLight);
+  sleeveGrad.addColorStop(1, tilted ? '#334155' : rubDark);
+  ctx.fillStyle = sleeveGrad;
+  traceBatBody(0, 0);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+
+  // 4. Gorge sombre interne
+  ctx.fillStyle = getThemeCoreDarkColor(themeId);
+  traceBatBody(0, isUpper ? 2 : 2.6);
+  ctx.fill();
+
+  // 5. Plaque supérieure acrylique brillante du thème
+  const inlayGrad = ctx.createLinearGradient(pivotX, pivotY - 6, tipX, tipY + 6);
+  inlayGrad.addColorStop(0, tilted ? '#7F1D1D' : '#FFFFFF');
+  inlayGrad.addColorStop(0.28, tilted ? '#7F1D1D' : isUpper ? theme.targetColor : theme.accentColor);
+  inlayGrad.addColorStop(1, tilted ? '#450A0A' : theme.bumperColor);
+  ctx.fillStyle = inlayGrad;
+  traceBatBody(0, isUpper ? 2.8 : 3.5);
+  ctx.fill();
+
+  // 6. Reflet spéculaire supérieur
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.52)';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(pivotX + Math.cos(angle) * 5, pivotY + Math.sin(angle) * 5 - 1.2);
+  ctx.lineTo(tipX - Math.cos(angle) * 4, tipY - Math.sin(angle) * 4 - 1.2);
+  ctx.stroke();
+
+  // 7. Vis pivot chromée
+  drawMachinedBolt(ctx, pivotX, pivotY, isUpper ? 3.5 : 4.2, themeId);
+  ctx.restore();
+}
+
+export function drawThemedWireformRamp(
+  ctx: CanvasRenderingContext2D,
+  dctx: ThemeDrawContext,
+  x: number,
+  y: number,
+  cx: number,
+  cy: number,
+  exitX: number,
+  exitY: number,
+  radius: number,
+  label: string,
+  active: boolean,
+): void {
+  const { themeId, theme } = dctx;
+  const railMain = active ? '#FFFFFF' : theme.railColor;
+  const tubeTint = active ? `${theme.accentColor}48` : `${theme.railColor}1E`;
+
+  ctx.save();
+  // 1. Ombre portée douce sous la rampe surélevée
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.5)';
+  ctx.lineWidth = 15;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x, y + 8);
+  ctx.quadraticCurveTo(cx + 2, cy + 9, exitX, exitY + 8);
+  ctx.stroke();
+
+  // 2. Pylônes de maintien 2.5D compacts aux points clés
+  for (const t of [0.22, 0.52, 0.82]) {
+    const omt = 1 - t;
+    const px = omt * omt * x + 2 * omt * t * cx + t * t * exitX;
+    const py = omt * omt * y + 2 * omt * t * cy + t * t * exitY;
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.9)';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    ctx.lineTo(px, py + 7.5);
+    ctx.stroke();
+    drawMachinedBolt(ctx, px, py + 7.5, 2.4, themeId);
+  }
+
+  // 3. Piste translucide
+  ctx.strokeStyle = tubeTint;
+  ctx.lineWidth = 11.5;
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.quadraticCurveTo(cx, cy, exitX, exitY);
+  ctx.stroke();
+
+  // 4. Traverses métalliques
+  ctx.strokeStyle = active ? '#FFFFFF' : 'rgba(203, 213, 225, 0.45)';
+  ctx.lineWidth = 1.5;
+  for (const t of [0.16, 0.34, 0.52, 0.7, 0.86]) {
+    const omt = 1 - t;
+    const px = omt * omt * x + 2 * omt * t * cx + t * t * exitX;
+    const py = omt * omt * y + 2 * omt * t * cy + t * t * exitY;
+    const tx = 2 * omt * (cx - x) + 2 * t * (exitX - cx);
+    const ty = 2 * omt * (cy - y) + 2 * t * (exitY - cy);
+    const len = Math.hypot(tx, ty) || 1;
+    const nx = -ty / len;
+    const ny = tx / len;
+    ctx.beginPath();
+    ctx.moveTo(px - nx * 5.8, py - ny * 5.8);
+    ctx.lineTo(px + nx * 5.8, py + ny * 5.8);
+    ctx.stroke();
+  }
+
+  // 5. Double rail filaire chromé
+  if (active) {
+    ctx.shadowColor = theme.accentColor;
+    ctx.shadowBlur = 8;
+  }
+  ctx.strokeStyle = railMain;
+  ctx.lineWidth = 2;
+  for (const offset of [-5.2, 5.2]) {
+    ctx.beginPath();
+    ctx.moveTo(x + offset, y);
+    ctx.quadraticCurveTo(cx + offset, cy, exitX + offset, exitY);
+    ctx.stroke();
+  }
+  ctx.shadowBlur = 0;
+
+  // 6. Arche d'entrée 2.5D biseautée
+  const entryGrad = ctx.createRadialGradient(x - 3, y - 3, 2, x, y, radius);
+  entryGrad.addColorStop(0, active ? '#FFFFFF' : theme.accentColor);
+  entryGrad.addColorStop(0.65, active ? theme.accentColor : getThemeSkirtColor(themeId));
+  entryGrad.addColorStop(1, getThemeCoreDarkColor(themeId));
+  ctx.fillStyle = entryGrad;
+  ctx.strokeStyle = active ? '#FFFFFF' : theme.railColor;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '700 8px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, x, y + 0.5);
+
+  // Entonnoir de sortie
+  ctx.fillStyle = tubeTint;
+  ctx.strokeStyle = theme.railColor;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(exitX, exitY, 8.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+export function drawThemedPlunger(
+  ctx: CanvasRenderingContext2D,
+  dctx: ThemeDrawContext,
+  plungerX: number,
+  plungerY: number,
+  charge: number,
+): void {
+  const { themeId, theme } = dctx;
+  const plungerTopY = plungerY + charge * 22;
+
+  ctx.save();
+  ctx.strokeStyle = themeId === 'desert' ? '#D97706' : themeId === 'red-horror' ? '#991B1B' : '#94A3B8';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  const coils = 6;
+  const springBottom = 748;
+  for (let c = 0; c <= coils; c++) {
+    const sy = plungerTopY + ((springBottom - plungerTopY) * c) / coils;
+    const sx = plungerX + (c % 2 === 0 ? -9 : 9);
+    if (c === 0) ctx.moveTo(plungerX, plungerTopY);
+    else ctx.lineTo(sx, sy);
+  }
+  ctx.stroke();
+
+  const plungerGrad = ctx.createLinearGradient(plungerX - 12, 0, plungerX + 12, 0);
+  plungerGrad.addColorStop(0, '#334155');
+  plungerGrad.addColorStop(0.5, charge > 0.05 ? theme.accentColor : '#F8FAFC');
+  plungerGrad.addColorStop(1, '#1E293B');
+  ctx.fillStyle = plungerGrad;
+  ctx.strokeStyle = theme.railColor;
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.roundRect(plungerX - 12, plungerTopY - 4, 24, 8, 3);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+export function makeThemeDrawContext(
+  theme: TableTheme,
+  elapsed: number,
+  isEditor: boolean,
+): ThemeDrawContext {
+  return {
+    themeId: resolveThemeId(theme.id),
+    theme,
+    elapsed,
+    isEditor,
+  };
+}
