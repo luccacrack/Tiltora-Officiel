@@ -84,6 +84,12 @@ function getThemeSkirtColor(themeId: TableThemeId): string {
       return '#1E3A8A';
     case 'ninja':
       return '#1E293B';
+    case 'volcano':
+      return '#5C1E0C';
+    case 'roller-dance':
+      return '#115E59';
+    case 'penguin':
+      return '#0E4C75';
     default:
       return '#281452';
   }
@@ -107,6 +113,12 @@ function getThemeCoreDarkColor(themeId: TableThemeId): string {
       return '#0C1730';
     case 'ninja':
       return '#0A0E16';
+    case 'volcano':
+      return '#1A0805';
+    case 'roller-dance':
+      return '#1B0B24';
+    case 'penguin':
+      return '#081A2C';
     default:
       return '#0B0720';
   }
@@ -130,6 +142,12 @@ function getThemeRubberColor(themeId: TableThemeId): [string, string] {
       return ['#FFFBEB', '#D97706'];
     case 'ninja':
       return ['#F1F5F9', '#991B1B'];
+    case 'volcano':
+      return ['#FED7AA', '#EA580C'];
+    case 'roller-dance':
+      return ['#F0FDFA', '#2DD4BF'];
+    case 'penguin':
+      return ['#FFFFFF', '#38BDF8'];
     default:
       return ['#F8FAFC', '#94A3B8'];
   }
@@ -146,21 +164,596 @@ function drawMachinedBolt(
   g.addColorStop(0, '#FFFFFF');
   g.addColorStop(
     0.55,
-    themeId === 'desert' || themeId === 'black-hole' || themeId === 'france'
+    themeId === 'desert' ||
+      themeId === 'black-hole' ||
+      themeId === 'france' ||
+      themeId === 'penguin'
       ? '#FBBF24'
       : themeId === 'red-horror' || themeId === 'ninja'
         ? '#F87171'
-        : themeId === 'basketball'
+        : themeId === 'basketball' || themeId === 'volcano'
           ? '#FB923C'
           : themeId === 'ice'
             ? '#BAE6FD'
-            : '#CBD5E1',
+            : themeId === 'roller-dance'
+              ? '#F472B6'
+              : '#CBD5E1',
   );
   g.addColorStop(1, '#1E293B');
   ctx.fillStyle = g;
   ctx.beginPath();
   ctx.arc(x, y, radius, 0, Math.PI * 2);
   ctx.fill();
+}
+
+/**
+ * Dessine en grand au centre du plateau (sérigraphie 2.5D plate rétro-éclairée)
+ * le symbole emblématique de chaque thème pour qu'il soit immédiatement reconnaissable.
+ */
+function drawThemeCenterSymbol(
+  ctx: CanvasRenderingContext2D,
+  themeId: TableThemeId,
+  theme: TableTheme,
+  elapsed: number,
+): void {
+  const cx = 222;
+  const cy = 366;
+  ctx.save();
+
+  if (themeId === 'neon') {
+    // Soleil Synthwave rayé + Horizon gratte-ciels néon
+    const sunGrad = ctx.createLinearGradient(cx, cy - 72, cx, cy + 40);
+    sunGrad.addColorStop(0, 'rgba(253, 224, 71, 0.42)');
+    sunGrad.addColorStop(0.5, 'rgba(236, 72, 153, 0.42)');
+    sunGrad.addColorStop(1, 'rgba(168, 85, 247, 0.32)');
+    ctx.fillStyle = sunGrad;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 12, 64, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rayures horizontales synthwave sur le bas du soleil
+    ctx.fillStyle = theme.surfaceSecondary;
+    for (const [sy, sh] of [
+      [cy - 2, 4],
+      [cy + 10, 5.5],
+      [cy + 23, 7],
+      [cy + 37, 8],
+    ] as const) {
+      ctx.fillRect(cx - 66, sy, 132, sh);
+    }
+
+    // Silhouette skyline cyber
+    ctx.fillStyle = 'rgba(10, 7, 30, 0.85)';
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.65)';
+    ctx.lineWidth = 1.6;
+    const towers: Array<[number, number, number]> = [
+      [cx - 68, 22, 42],
+      [cx - 42, 24, 62],
+      [cx - 14, 28, 84],
+      [cx + 18, 24, 58],
+      [cx + 46, 22, 40],
+    ];
+    for (const [tx, tw, th] of towers) {
+      ctx.fillRect(tx, cy + 48 - th, tw, th);
+      ctx.strokeRect(tx, cy + 48 - th, tw, th);
+    }
+  } else if (themeId === 'desert') {
+    // Grande Pyramide d'Égypte & Disque Solaire Ailé
+    const sunGrad = ctx.createRadialGradient(cx, cy - 36, 6, cx, cy - 36, 56);
+    sunGrad.addColorStop(0, 'rgba(253, 224, 71, 0.5)');
+    sunGrad.addColorStop(1, 'rgba(245, 158, 11, 0.08)');
+    ctx.fillStyle = sunGrad;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 36, 56, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Face éclairée + face ombrée de la pyramide
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.34)';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 68);
+    ctx.lineTo(cx - 86, cy + 48);
+    ctx.lineTo(cx + 10, cy + 48);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(146, 64, 14, 0.45)';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 68);
+    ctx.lineTo(cx + 10, cy + 48);
+    ctx.lineTo(cx + 86, cy + 48);
+    ctx.closePath();
+    ctx.fill();
+
+    // Lignes d'assises en pierre & sommet turquoise
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.58)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 68);
+    ctx.lineTo(cx - 86, cy + 48);
+    ctx.lineTo(cx + 86, cy + 48);
+    ctx.closePath();
+    ctx.stroke();
+
+    for (let step = 1; step <= 4; step++) {
+      const y = cy - 68 + step * 23;
+      const hw = step * 17;
+      ctx.beginPath();
+      ctx.moveTo(cx - hw, y);
+      ctx.lineTo(cx + hw, y);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = 'rgba(45, 212, 191, 0.62)';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 68);
+    ctx.lineTo(cx - 17, cy - 45);
+    ctx.lineTo(cx + 17, cy - 45);
+    ctx.closePath();
+    ctx.fill();
+  } else if (themeId === 'ocean') {
+    // Trident Royal de Poséidon + Cercle des Abysses
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.48)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 6, 68, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(153, 246, 228, 0.36)';
+    ctx.strokeStyle = 'rgba(103, 232, 249, 0.72)';
+    ctx.lineWidth = 2.6;
+    // Hampe centrale
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 72);
+    ctx.lineTo(cx, cy + 62);
+    ctx.stroke();
+    // Pointe centrale
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 82);
+    ctx.lineTo(cx - 10, cy - 62);
+    ctx.lineTo(cx + 10, cy - 62);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Dents latérales courbées
+    ctx.beginPath();
+    ctx.moveTo(cx - 38, cy - 64);
+    ctx.quadraticCurveTo(cx - 42, cy - 16, cx, cy - 18);
+    ctx.quadraticCurveTo(cx + 42, cy - 16, cx + 38, cy - 64);
+    ctx.stroke();
+    // Pointes gauche/droite
+    for (const dir of [-1, 1] as const) {
+      ctx.beginPath();
+      ctx.moveTo(cx + dir * 38, cy - 74);
+      ctx.lineTo(cx + dir * 46, cy - 56);
+      ctx.lineTo(cx + dir * 30, cy - 56);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  } else if (themeId === 'red-horror') {
+    // Crâne Gothique & Dagues Croisées
+    ctx.strokeStyle = 'rgba(239, 68, 68, 0.42)';
+    ctx.lineWidth = 3;
+    for (const dir of [-1, 1] as const) {
+      ctx.beginPath();
+      ctx.moveTo(cx - dir * 56, cy - 52);
+      ctx.lineTo(cx + dir * 56, cy + 52);
+      ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(153, 27, 27, 0.5)';
+    ctx.strokeStyle = 'rgba(248, 113, 113, 0.72)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 14, 38, Math.PI * 0.88, Math.PI * 2.12);
+    ctx.lineTo(cx + 22, cy + 36);
+    ctx.lineTo(cx - 22, cy + 36);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Orbites et nez sombres
+    ctx.fillStyle = 'rgba(12, 3, 5, 0.9)';
+    ctx.beginPath();
+    ctx.ellipse(cx - 14, cy - 12, 10, 8, 0.18, 0, Math.PI * 2);
+    ctx.ellipse(cx + 14, cy - 12, 10, 8, -0.18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 2);
+    ctx.lineTo(cx - 6, cy + 12);
+    ctx.lineTo(cx + 6, cy + 12);
+    ctx.closePath();
+    ctx.fill();
+    for (const dx of [-10, 0, 10]) {
+      ctx.fillRect(cx + dx - 2, cy + 22, 4, 12);
+    }
+  } else if (themeId === 'basketball') {
+    // Panier de Basket (Panneau + Arceau + Filet) + Ballon de Basket
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.62)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.roundRect(cx - 62, cy - 86, 124, 72, 6);
+    ctx.fill();
+    ctx.stroke();
+    // Carré intérieur du panneau
+    ctx.strokeStyle = 'rgba(249, 115, 22, 0.72)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(cx - 22, cy - 52, 44, 30);
+
+    // Filet blanc en losanges
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.56)';
+    ctx.lineWidth = 1.5;
+    for (let i = -3; i <= 3; i++) {
+      ctx.beginPath();
+      ctx.moveTo(cx + i * 8, cy - 18);
+      ctx.lineTo(cx + i * 5, cy + 16);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(cx - 22, cy - 6);
+    ctx.lineTo(cx + 22, cy - 6);
+    ctx.moveTo(cx - 17, cy + 6);
+    ctx.lineTo(cx + 17, cy + 6);
+    ctx.stroke();
+
+    // Arceau orange vif
+    ctx.strokeStyle = 'rgba(249, 115, 22, 0.85)';
+    ctx.lineWidth = 3.6;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - 18, 28, 8, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Gros Ballon de Basket juste sous le panier
+    const ballY = cy + 44;
+    ctx.fillStyle = 'rgba(234, 88, 12, 0.55)';
+    ctx.strokeStyle = 'rgba(254, 215, 170, 0.72)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, ballY, 34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.62)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(cx - 34, ballY);
+    ctx.lineTo(cx + 34, ballY);
+    ctx.moveTo(cx, ballY - 34);
+    ctx.lineTo(cx, ballY + 34);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx - 26, ballY, 20, -1.05, 1.05);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx + 26, ballY, 20, Math.PI - 1.05, Math.PI + 1.05);
+    ctx.stroke();
+  } else if (themeId === 'black-hole') {
+    // Disque d'accrétion cosmique + horizon des événements noir absolu
+    const bhGlow = ctx.createRadialGradient(cx, cy - 6, 18, cx, cy - 6, 115);
+    bhGlow.addColorStop(0, 'rgba(2, 1, 8, 0.96)');
+    bhGlow.addColorStop(0.32, 'rgba(251, 191, 36, 0.42)');
+    bhGlow.addColorStop(0.62, 'rgba(168, 85, 247, 0.28)');
+    bhGlow.addColorStop(1, 'transparent');
+    ctx.fillStyle = bhGlow;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 6, 115, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Anneaux d'accrétion inclinés
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.56)';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - 6, 98, 34, -0.26, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(192, 132, 252, 0.48)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - 6, 116, 46, -0.26, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Cœur noir & anneau de photons
+    ctx.fillStyle = '#020107';
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.78)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 6, 34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (themeId === 'ice') {
+    // Grand Cristal / Flocon de Neige Symétrique à 6 Branches
+    const iceGlow = ctx.createRadialGradient(cx, cy - 8, 8, cx, cy - 8, 90);
+    iceGlow.addColorStop(0, 'rgba(186, 230, 253, 0.28)');
+    iceGlow.addColorStop(1, 'transparent');
+    ctx.fillStyle = iceGlow;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 8, 90, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(224, 242, 254, 0.62)';
+    ctx.lineWidth = 2.8;
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3 - Math.PI / 6;
+      const ex = cx + Math.cos(a) * 76;
+      const ey = cy - 8 + Math.sin(a) * 76;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 8);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+
+      for (const dist of [38, 58]) {
+        const bx = cx + Math.cos(a) * dist;
+        const by = cy - 8 + Math.sin(a) * dist;
+        const arm = dist === 38 ? 20 : 14;
+        ctx.beginPath();
+        ctx.moveTo(bx + Math.cos(a + 0.72) * arm, by + Math.sin(a + 0.72) * arm);
+        ctx.lineTo(bx, by);
+        ctx.lineTo(bx + Math.cos(a - 0.72) * arm, by + Math.sin(a - 0.72) * arm);
+        ctx.stroke();
+      }
+    }
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.42)';
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3 - Math.PI / 6;
+      const px = cx + Math.cos(a) * 18;
+      const py = cy - 8 + Math.sin(a) * 18;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (themeId === 'france') {
+    // Grande Tour Eiffel Dorée & Halo Tricolore
+    const eiffelGrad = ctx.createLinearGradient(cx, cy - 95, cx, cy + 72);
+    eiffelGrad.addColorStop(0, 'rgba(254, 240, 138, 0.68)');
+    eiffelGrad.addColorStop(0.55, 'rgba(245, 158, 11, 0.48)');
+    eiffelGrad.addColorStop(1, 'rgba(180, 83, 9, 0.42)');
+    ctx.fillStyle = eiffelGrad;
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.78)';
+    ctx.lineWidth = 2;
+
+    // Structure principale de la Tour Eiffel
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 96);
+    ctx.lineTo(cx + 4, cy - 72);
+    ctx.quadraticCurveTo(cx + 12, cy - 18, cx + 52, cy + 68);
+    ctx.lineTo(cx + 28, cy + 68);
+    ctx.quadraticCurveTo(cx + 22, cy + 32, cx, cy + 30);
+    ctx.quadraticCurveTo(cx - 22, cy + 32, cx - 28, cy + 68);
+    ctx.lineTo(cx - 52, cy + 68);
+    ctx.quadraticCurveTo(cx - 12, cy - 18, cx - 4, cy - 72);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // 1er et 2e étages + croisillons
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.72)';
+    ctx.fillRect(cx - 26, cy + 12, 52, 6);
+    ctx.fillRect(cx - 14, cy - 26, 28, 5);
+    ctx.strokeStyle = 'rgba(254, 240, 138, 0.58)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cx - 18, cy + 12);
+    ctx.lineTo(cx + 10, cy - 22);
+    ctx.moveTo(cx + 18, cy + 12);
+    ctx.lineTo(cx - 10, cy - 22);
+    ctx.stroke();
+
+    // Phare doré au sommet de la Tour Eiffel
+    const beaconAlpha = 0.45 + 0.25 * Math.sin(elapsed * 3);
+    ctx.fillStyle = `rgba(254, 240, 138, ${beaconAlpha})`;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 98, 7, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (themeId === 'ninja') {
+    // Katanas croisés + Grand Shuriken Acier & Écarlate
+    ctx.strokeStyle = 'rgba(203, 213, 225, 0.56)';
+    ctx.lineWidth = 4.2;
+    for (const dir of [-1, 1] as const) {
+      ctx.beginPath();
+      ctx.moveTo(cx - dir * 72, cy - 68);
+      ctx.lineTo(cx + dir * 72, cy + 68);
+      ctx.stroke();
+      // Garde (tsuba)
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.72)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(cx + dir * 42 - 9, cy + 42 + 9);
+      ctx.lineTo(cx + dir * 42 + 9, cy + 42 - 9);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(203, 213, 225, 0.56)';
+      ctx.lineWidth = 4.2;
+    }
+
+    // Grand Shuriken à 4 lames
+    ctx.fillStyle = 'rgba(220, 38, 38, 0.42)';
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.72)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4 - Math.PI / 8;
+      const r = i % 2 === 0 ? 64 : 22;
+      const px = cx + Math.cos(a) * r;
+      const py = cy + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = theme.surfaceColor;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (themeId === 'volcano') {
+    // Volcan en Éruption + Cratère Magma + Coulée de Lave
+    const eruptGlow = ctx.createRadialGradient(cx, cy - 48, 6, cx, cy - 48, 62);
+    eruptGlow.addColorStop(0, 'rgba(254, 240, 138, 0.65)');
+    eruptGlow.addColorStop(0.5, 'rgba(249, 115, 22, 0.35)');
+    eruptGlow.addColorStop(1, 'transparent');
+    ctx.fillStyle = eruptGlow;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 48, 62, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cône volcanique basaltique
+    ctx.fillStyle = 'rgba(28, 12, 8, 0.78)';
+    ctx.strokeStyle = 'rgba(249, 115, 22, 0.68)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(cx - 26, cy - 40);
+    ctx.lineTo(cx + 26, cy - 40);
+    ctx.quadraticCurveTo(cx + 48, cy + 12, cx + 92, cy + 64);
+    ctx.lineTo(cx - 92, cy + 64);
+    ctx.quadraticCurveTo(cx - 48, cy + 12, cx - 26, cy - 40);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Bouche du cratère & coulée de lave sinueuse
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.72)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - 40, 24, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(249, 115, 22, 0.78)';
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 36);
+    ctx.quadraticCurveTo(cx - 14, cy - 6, cx + 6, cy + 24);
+    ctx.quadraticCurveTo(cx + 18, cy + 44, cx - 4, cy + 62);
+    ctx.stroke();
+
+    // Étincelles d'éruption au-dessus du cratère
+    ctx.fillStyle = 'rgba(254, 240, 138, 0.72)';
+    for (const [sx, sy, sr] of [
+      [cx - 16, cy - 62, 3],
+      [cx + 4, cy - 78, 3.6],
+      [cx + 22, cy - 58, 2.8],
+      [cx - 6, cy - 92, 2.4],
+    ] as const) {
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (themeId === 'roller-dance') {
+    // Boule à facettes disco + Grand Patin à Roulette (Roller Quad) Rétro
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.35)';
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 74, 20, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Bottine du roller
+    ctx.fillStyle = 'rgba(244, 114, 182, 0.45)';
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.76)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(cx - 38, cy - 38);
+    ctx.lineTo(cx - 2, cy - 38);
+    ctx.lineTo(cx + 4, cy - 2);
+    ctx.quadraticCurveTo(cx + 48, cy - 2, cx + 52, cy + 20);
+    ctx.lineTo(cx - 42, cy + 20);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Lacets & bande rétro
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.72)';
+    ctx.lineWidth = 1.8;
+    for (const ly of [-26, -16, -6]) {
+      ctx.beginPath();
+      ctx.moveTo(cx - 10, cy + ly);
+      ctx.lineTo(cx + 4, cy + ly);
+      ctx.stroke();
+    }
+
+    // Platine & frein avant (toe-stop)
+    ctx.fillStyle = 'rgba(203, 213, 225, 0.7)';
+    ctx.fillRect(cx - 44, cy + 20, 96, 8);
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.85)';
+    ctx.beginPath();
+    ctx.arc(cx + 50, cy + 32, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 4 roues turquoise & rose fluo
+    for (const [wx, wcol] of [
+      [cx - 30, 'rgba(45, 212, 191, 0.82)'],
+      [cx - 8, 'rgba(244, 114, 182, 0.82)'],
+      [cx + 14, 'rgba(45, 212, 191, 0.82)'],
+      [cx + 36, 'rgba(244, 114, 182, 0.82)'],
+    ] as const) {
+      ctx.fillStyle = wcol;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(wx, cy + 38, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.arc(wx, cy + 38, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (themeId === 'penguin') {
+    // Grand Pingouin d'Arcade avec Bonnet d'Hiver & Écharpe Or
+    // Corps & bras
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.65)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 12, 42, 50, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Tête
+    ctx.beginPath();
+    ctx.arc(cx, cy - 36, 28, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Ventre blanc
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.72)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 16, 28, 36, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Bonnet or & pompon
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.8)';
+    ctx.beginPath();
+    ctx.arc(cx, cy - 48, 25, Math.PI, 0);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.88)';
+    ctx.beginPath();
+    ctx.arc(cx, cy - 76, 7, 0, Math.PI * 2);
+    ctx.fill();
+    // Écharpe dorée
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.84)';
+    ctx.beginPath();
+    ctx.roundRect(cx - 28, cy - 16, 56, 12, 5);
+    ctx.fill();
+    ctx.fillRect(cx + 12, cy - 6, 11, 24);
+    // Yeux & bec orange
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(cx - 10, cy - 38, 4.5, 0, Math.PI * 2);
+    ctx.arc(cx + 10, cy - 38, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#F97316';
+    ctx.beginPath();
+    ctx.moveTo(cx - 8, cy - 28);
+    ctx.lineTo(cx + 8, cy - 28);
+    ctx.lineTo(cx, cy - 18);
+    ctx.closePath();
+    ctx.fill();
+    // Pieds orange
+    ctx.beginPath();
+    ctx.ellipse(cx - 18, cy + 60, 12, 5, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + 18, cy + 60, 12, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
 }
 
 export function drawThemedPlayfieldBackdrop(
@@ -266,18 +859,6 @@ export function drawThemedPlayfieldBackdrop(
     ctx.lineWidth = 1.6;
     ctx.strokeRect(32, 152, 372, 520);
 
-    // Ligne médiane & rond central du terrain
-    ctx.beginPath();
-    ctx.moveTo(32, 420);
-    ctx.lineTo(404, 420);
-    ctx.stroke();
-
-    ctx.fillStyle = 'rgba(37, 99, 235, 0.24)';
-    ctx.beginPath();
-    ctx.arc(222, 420, 44, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
     // Raquette peinte au-dessus des batteurs
     ctx.fillStyle = 'rgba(234, 88, 12, 0.18)';
     ctx.fillRect(166, 514, 112, 146);
@@ -292,7 +873,7 @@ export function drawThemedPlayfieldBackdrop(
     ctx.arc(222, 588, 116, Math.PI * 1.08, Math.PI * 1.92);
     ctx.stroke();
   } else if (themeId === 'black-hole') {
-    // Champ stellaire discret + disque d'accrétion & puits gravitationnel plat
+    // Champ stellaire discret + grille spatio-temporelle subtile
     for (let i = 0; i < 28; i++) {
       const sx = 36 + ((i * 73) % 370);
       const sy = 64 + ((i * 137) % 630);
@@ -301,8 +882,6 @@ export function drawThemedPlayfieldBackdrop(
       ctx.arc(sx, sy, i % 4 === 0 ? 1.5 : 0.9, 0, Math.PI * 2);
       ctx.fill();
     }
-
-    // Grille spatio-temporelle subtile
     ctx.strokeStyle = 'rgba(168, 85, 247, 0.1)';
     ctx.lineWidth = 1;
     for (let y = 160; y <= 660; y += 44) {
@@ -311,55 +890,11 @@ export function drawThemedPlayfieldBackdrop(
       ctx.lineTo(404, y);
       ctx.stroke();
     }
-
-    // Cœur de singularité plat + anneau d'accrétion doré & violet
-    const voidGrad = ctx.createRadialGradient(222, 340, 8, 222, 340, 110);
-    voidGrad.addColorStop(0, 'rgba(2, 1, 8, 0.92)');
-    voidGrad.addColorStop(0.28, 'rgba(251, 191, 36, 0.24)');
-    voidGrad.addColorStop(0.56, 'rgba(168, 85, 247, 0.16)');
-    voidGrad.addColorStop(1, 'transparent');
-    ctx.fillStyle = voidGrad;
-    ctx.beginPath();
-    ctx.arc(222, 340, 110, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = 'rgba(251, 191, 36, 0.28)';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.ellipse(222, 340, 74, 34, -0.25, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(192, 132, 252, 0.24)';
-    ctx.beginPath();
-    ctx.ellipse(222, 340, 94, 46, -0.25, 0, Math.PI * 2);
-    ctx.stroke();
   } else if (themeId === 'ice') {
-    // Rosaces de cristal & fractures glaciaires plates sur le plateau
-    ctx.strokeStyle = 'rgba(186, 230, 253, 0.16)';
-    ctx.lineWidth = 1.2;
-    for (const [fx, fy, fr] of [
-      [222, 558, 72],
-      [112, 320, 34],
-      [330, 320, 34],
-    ] as const) {
-      for (let i = 0; i < 6; i++) {
-        const a = (i * Math.PI) / 3;
-        const ex = fx + Math.cos(a) * fr;
-        const ey = fy + Math.sin(a) * fr;
-        ctx.beginPath();
-        ctx.moveTo(fx, fy);
-        ctx.lineTo(ex, ey);
-        ctx.stroke();
-
-        const bx = fx + Math.cos(a) * (fr * 0.62);
-        const by = fy + Math.sin(a) * (fr * 0.62);
-        ctx.beginPath();
-        ctx.moveTo(bx + Math.cos(a + 0.7) * (fr * 0.24), by + Math.sin(a + 0.7) * (fr * 0.24));
-        ctx.lineTo(bx, by);
-        ctx.lineTo(bx + Math.cos(a - 0.7) * (fr * 0.24), by + Math.sin(a - 0.7) * (fr * 0.24));
-        ctx.stroke();
-      }
-    }
+    // Cadre givré & éclats polaires autour des inserts
     ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(32, 152, 372, 520);
     ctx.beginPath();
     ctx.arc(222, 558, 86, 0, Math.PI * 2);
     ctx.stroke();
@@ -382,34 +917,67 @@ export function drawThemedPlayfieldBackdrop(
       ctx.arc(222, 558, rad, Math.PI * 1.15, Math.PI * 1.85);
       ctx.stroke();
     }
-    ctx.strokeStyle = 'rgba(251, 191, 36, 0.22)';
-    ctx.lineWidth = 1.3;
-    ctx.beginPath();
-    ctx.arc(222, 558, 76, 0, Math.PI * 2);
-    ctx.stroke();
   } else if (themeId === 'ninja') {
-    // Cadre shoji sobre & emblème shuriken gravé à plat
+    // Cadre shoji sobre
     ctx.strokeStyle = 'rgba(203, 213, 225, 0.12)';
     ctx.lineWidth = 1.2;
     ctx.strokeRect(32, 152, 372, 520);
-
-    ctx.strokeStyle = 'rgba(239, 68, 68, 0.22)';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(239, 68, 68, 0.18)';
     ctx.beginPath();
+    ctx.arc(222, 558, 72, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (themeId === 'volcano') {
+    // Veines de magma radiales dans le basalte
+    ctx.strokeStyle = 'rgba(249, 115, 22, 0.24)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(222, 558, 66, 0, Math.PI * 2);
+    ctx.stroke();
     for (let i = 0; i < 8; i++) {
-      const a = (i * Math.PI) / 4;
-      const r = i % 2 === 0 ? 74 : 26;
-      const px = 222 + Math.cos(a) * r;
-      const py = 558 + Math.sin(a) * r;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
+      const a = (i * Math.PI) / 4 + 0.2;
+      ctx.beginPath();
+      ctx.moveTo(222 + Math.cos(a) * 44, 558 + Math.sin(a) * 44);
+      ctx.lineTo(222 + Math.cos(a + 0.12) * 86, 558 + Math.sin(a + 0.12) * 86);
+      ctx.lineTo(222 + Math.cos(a - 0.08) * 124, 558 + Math.sin(a - 0.08) * 124);
+      ctx.stroke();
     }
-    ctx.closePath();
+  } else if (themeId === 'roller-dance') {
+    // Piste roller disco rétro à lattes + ruban arc-en-ciel 80s
+    for (let x = 24, idx = 0; x <= 400; x += 30, idx++) {
+      ctx.fillStyle = idx % 2 === 0 ? 'rgba(251, 191, 36, 0.04)' : 'rgba(15, 8, 22, 0.08)';
+      ctx.fillRect(x, 40, 30, 700);
+    }
+
+    const discoBands: Array<[number, string]> = [
+      [124, 'rgba(244, 114, 182, 0.28)'],
+      [114, 'rgba(251, 191, 36, 0.26)'],
+      [104, 'rgba(45, 212, 191, 0.28)'],
+    ];
+    ctx.lineWidth = 5;
+    for (const [rad, col] of discoBands) {
+      ctx.strokeStyle = col;
+      ctx.beginPath();
+      ctx.arc(222, 558, rad, Math.PI * 1.12, Math.PI * 1.88);
+      ctx.stroke();
+    }
+  } else if (themeId === 'penguin') {
+    // Patinoire polaire banquise + fanions d'hiver
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.2)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.roundRect(30, 148, 376, 528, 36);
     ctx.stroke();
 
-    ctx.beginPath();
-    ctx.arc(222, 558, 14, 0, Math.PI * 2);
-    ctx.stroke();
+    for (let i = 0; i < 6; i++) {
+      const fx = 96 + i * 44;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(245, 158, 11, 0.22)' : 'rgba(248, 250, 252, 0.2)';
+      ctx.beginPath();
+      ctx.moveTo(fx, 154);
+      ctx.lineTo(fx + 22, 154);
+      ctx.lineTo(fx + 11, 170);
+      ctx.closePath();
+      ctx.fill();
+    }
   } else {
     // Red Horror : Filière gothique sobre + sceau écarlate gravé à plat
     ctx.strokeStyle = 'rgba(239, 68, 68, 0.14)';
@@ -423,7 +991,6 @@ export function drawThemedPlayfieldBackdrop(
     ctx.beginPath();
     ctx.arc(222, 558, 66, 0, Math.PI * 2);
     ctx.stroke();
-    // Étoile géométrique discrète
     ctx.beginPath();
     for (let i = 0; i <= 5; i++) {
       const idx = (i * 2) % 5;
@@ -435,6 +1002,9 @@ export function drawThemedPlayfieldBackdrop(
     }
     ctx.stroke();
   }
+
+  // Symbole central grand format propre à chaque thème (Tour Eiffel, Volcan, Roller, Panier, Pingouin...)
+  drawThemeCenterSymbol(ctx, themeId, theme, elapsed);
 
   // 3. Inserts rétro-éclairés Pro incrustés au centre du plateau (Multiplicateurs 2X..6X + Chevrons)
   const multValues = [2, 3, 4, 5, 6];
@@ -1347,6 +1917,33 @@ export function drawThemedBumper(
       }
       ctx.closePath();
       ctx.stroke();
+    } else if (themeId === 'volcano') {
+      ctx.strokeStyle = 'rgba(254, 240, 138, 0.68)';
+      for (let i = 0; i < 5; i++) {
+        const a = (i * Math.PI * 2) / 5;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(a) * b.radius * 0.45, Math.sin(a) * b.radius * 0.45);
+        ctx.stroke();
+      }
+    } else if (themeId === 'roller-dance') {
+      // Facettes boule à facettes disco
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.62)';
+      ctx.beginPath();
+      ctx.arc(0, 0, b.radius * 0.34, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-b.radius * 0.48, 0);
+      ctx.lineTo(b.radius * 0.48, 0);
+      ctx.moveTo(0, -b.radius * 0.48);
+      ctx.lineTo(0, b.radius * 0.48);
+      ctx.stroke();
+    } else if (themeId === 'penguin') {
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, b.radius * 0.38, 0, Math.PI * 2);
+      ctx.stroke();
     } else {
       ctx.beginPath();
       ctx.moveTo(-b.radius * 0.24, 0);
@@ -1686,15 +2283,20 @@ export function drawThemedPlunger(
 
   ctx.save();
   ctx.strokeStyle =
-    themeId === 'desert' || themeId === 'black-hole' || themeId === 'france'
+    themeId === 'desert' ||
+    themeId === 'black-hole' ||
+    themeId === 'france' ||
+    themeId === 'penguin'
       ? '#D97706'
       : themeId === 'red-horror' || themeId === 'ninja'
         ? '#991B1B'
-        : themeId === 'basketball'
+        : themeId === 'basketball' || themeId === 'volcano'
           ? '#F97316'
           : themeId === 'ice'
             ? '#7DD3FC'
-            : '#94A3B8';
+            : themeId === 'roller-dance'
+              ? '#F472B6'
+              : '#94A3B8';
   ctx.lineWidth = 3;
   ctx.beginPath();
   const coils = 6;

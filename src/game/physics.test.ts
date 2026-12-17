@@ -567,10 +567,23 @@ test('validateTableData rejects activatable elements with empty trigger lists', 
   assert.equal(validateTableData(table), null);
 });
 
-test('TABLE_THEMES exposes all 9 themes including Glace, France & Ninja and legacy themes resolve cleanly', () => {
+test('TABLE_THEMES exposes all 12 themes including Volcan, Roller Dance & Pingouin and legacy themes resolve cleanly', () => {
   assert.deepEqual(
     TABLE_THEMES.map((t) => t.id),
-    ['neon', 'desert', 'ocean', 'red-horror', 'basketball', 'black-hole', 'ice', 'france', 'ninja'],
+    [
+      'neon',
+      'desert',
+      'ocean',
+      'red-horror',
+      'basketball',
+      'black-hole',
+      'ice',
+      'france',
+      'ninja',
+      'volcano',
+      'roller-dance',
+      'penguin',
+    ],
   );
 
   assert.equal(resolveTableTheme('cobalt-classic').id, 'neon');
