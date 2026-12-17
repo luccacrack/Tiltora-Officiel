@@ -78,6 +78,12 @@ function getThemeSkirtColor(themeId: TableThemeId): string {
       return '#1E3A8A';
     case 'black-hole':
       return '#2E1065';
+    case 'ice':
+      return '#0C4A6E';
+    case 'france':
+      return '#1E3A8A';
+    case 'ninja':
+      return '#1E293B';
     default:
       return '#281452';
   }
@@ -95,6 +101,12 @@ function getThemeCoreDarkColor(themeId: TableThemeId): string {
       return '#141B2D';
     case 'black-hole':
       return '#070312';
+    case 'ice':
+      return '#061A2B';
+    case 'france':
+      return '#0C1730';
+    case 'ninja':
+      return '#0A0E16';
     default:
       return '#0B0720';
   }
@@ -112,6 +124,12 @@ function getThemeRubberColor(themeId: TableThemeId): [string, string] {
       return ['#F8FAFC', '#3B82F6'];
     case 'black-hole':
       return ['#F3E8FF', '#9333EA'];
+    case 'ice':
+      return ['#F0F9FF', '#7DD3FC'];
+    case 'france':
+      return ['#FFFBEB', '#D97706'];
+    case 'ninja':
+      return ['#F1F5F9', '#991B1B'];
     default:
       return ['#F8FAFC', '#94A3B8'];
   }
@@ -128,13 +146,15 @@ function drawMachinedBolt(
   g.addColorStop(0, '#FFFFFF');
   g.addColorStop(
     0.55,
-    themeId === 'desert' || themeId === 'black-hole'
+    themeId === 'desert' || themeId === 'black-hole' || themeId === 'france'
       ? '#FBBF24'
-      : themeId === 'red-horror'
+      : themeId === 'red-horror' || themeId === 'ninja'
         ? '#F87171'
         : themeId === 'basketball'
           ? '#FB923C'
-          : '#CBD5E1',
+          : themeId === 'ice'
+            ? '#BAE6FD'
+            : '#CBD5E1',
   );
   g.addColorStop(1, '#1E293B');
   ctx.fillStyle = g;
@@ -311,6 +331,84 @@ export function drawThemedPlayfieldBackdrop(
     ctx.strokeStyle = 'rgba(192, 132, 252, 0.24)';
     ctx.beginPath();
     ctx.ellipse(222, 340, 94, 46, -0.25, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (themeId === 'ice') {
+    // Rosaces de cristal & fractures glaciaires plates sur le plateau
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.16)';
+    ctx.lineWidth = 1.2;
+    for (const [fx, fy, fr] of [
+      [222, 558, 72],
+      [112, 320, 34],
+      [330, 320, 34],
+    ] as const) {
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3;
+        const ex = fx + Math.cos(a) * fr;
+        const ey = fy + Math.sin(a) * fr;
+        ctx.beginPath();
+        ctx.moveTo(fx, fy);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+
+        const bx = fx + Math.cos(a) * (fr * 0.62);
+        const by = fy + Math.sin(a) * (fr * 0.62);
+        ctx.beginPath();
+        ctx.moveTo(bx + Math.cos(a + 0.7) * (fr * 0.24), by + Math.sin(a + 0.7) * (fr * 0.24));
+        ctx.lineTo(bx, by);
+        ctx.lineTo(bx + Math.cos(a - 0.7) * (fr * 0.24), by + Math.sin(a - 0.7) * (fr * 0.24));
+        ctx.stroke();
+      }
+    }
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
+    ctx.beginPath();
+    ctx.arc(222, 558, 86, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (themeId === 'france') {
+    // Cadre parisien doré & arche tricolore bleu-blanc-rouge à plat
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.24)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(32, 152, 372, 520);
+    ctx.strokeRect(38, 158, 360, 508);
+
+    const tricolore: Array<[number, string]> = [
+      [118, 'rgba(59, 130, 246, 0.26)'],
+      [108, 'rgba(248, 250, 252, 0.26)'],
+      [98, 'rgba(220, 38, 38, 0.26)'],
+    ];
+    ctx.lineWidth = 5;
+    for (const [rad, col] of tricolore) {
+      ctx.strokeStyle = col;
+      ctx.beginPath();
+      ctx.arc(222, 558, rad, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.22)';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.arc(222, 558, 76, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (themeId === 'ninja') {
+    // Cadre shoji sobre & emblème shuriken gravé à plat
+    ctx.strokeStyle = 'rgba(203, 213, 225, 0.12)';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(32, 152, 372, 520);
+
+    ctx.strokeStyle = 'rgba(239, 68, 68, 0.22)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      const r = i % 2 === 0 ? 74 : 26;
+      const px = 222 + Math.cos(a) * r;
+      const py = 558 + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(222, 558, 14, 0, Math.PI * 2);
     ctx.stroke();
   } else {
     // Red Horror : Filière gothique sobre + sceau écarlate gravé à plat
@@ -1217,6 +1315,38 @@ export function drawThemedBumper(
       ctx.beginPath();
       ctx.ellipse(0, 0, b.radius * 0.48, b.radius * 0.22, -0.35, 0, Math.PI * 2);
       ctx.stroke();
+    } else if (themeId === 'ice') {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.68)';
+      for (let i = 0; i < 3; i++) {
+        const a = (i * Math.PI) / 3;
+        ctx.beginPath();
+        ctx.moveTo(-Math.cos(a) * b.radius * 0.46, -Math.sin(a) * b.radius * 0.46);
+        ctx.lineTo(Math.cos(a) * b.radius * 0.46, Math.sin(a) * b.radius * 0.46);
+        ctx.stroke();
+      }
+    } else if (themeId === 'france') {
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.72)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, b.radius * 0.36, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(37, 99, 235, 0.65)';
+      ctx.beginPath();
+      ctx.arc(0, 0, b.radius * 0.2, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (themeId === 'ninja') {
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.65)';
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4;
+        const r = i % 2 === 0 ? b.radius * 0.48 : b.radius * 0.16;
+        const px = Math.cos(a) * r;
+        const py = Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
     } else {
       ctx.beginPath();
       ctx.moveTo(-b.radius * 0.24, 0);
@@ -1556,13 +1686,15 @@ export function drawThemedPlunger(
 
   ctx.save();
   ctx.strokeStyle =
-    themeId === 'desert' || themeId === 'black-hole'
+    themeId === 'desert' || themeId === 'black-hole' || themeId === 'france'
       ? '#D97706'
-      : themeId === 'red-horror'
+      : themeId === 'red-horror' || themeId === 'ninja'
         ? '#991B1B'
         : themeId === 'basketball'
           ? '#F97316'
-          : '#94A3B8';
+          : themeId === 'ice'
+            ? '#7DD3FC'
+            : '#94A3B8';
   ctx.lineWidth = 3;
   ctx.beginPath();
   const coils = 6;

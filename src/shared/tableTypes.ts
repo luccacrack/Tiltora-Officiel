@@ -21,7 +21,10 @@ export type TableThemeId =
   | 'ocean'
   | 'red-horror'
   | 'basketball'
-  | 'black-hole';
+  | 'black-hole'
+  | 'ice'
+  | 'france'
+  | 'ninja';
 
 export const TABLE_THEMES: TableTheme[] = [
   {
@@ -84,6 +87,36 @@ export const TABLE_THEMES: TableTheme[] = [
     bumperColor: '#7C3AED',
     targetColor: '#F59E0B',
   },
+  {
+    id: 'ice',
+    name: 'Glace',
+    surfaceColor: '#071B2E',
+    surfaceSecondary: '#123B5D',
+    accentColor: '#38BDF8',
+    railColor: '#E0F2FE',
+    bumperColor: '#0EA5E9',
+    targetColor: '#A5F3FC',
+  },
+  {
+    id: 'france',
+    name: 'France',
+    surfaceColor: '#101F40',
+    surfaceSecondary: '#1E3563',
+    accentColor: '#F59E0B',
+    railColor: '#F8FAFC',
+    bumperColor: '#DC2626',
+    targetColor: '#3B82F6',
+  },
+  {
+    id: 'ninja',
+    name: 'Ninja',
+    surfaceColor: '#0B0F17',
+    surfaceSecondary: '#181E2B',
+    accentColor: '#EF4444',
+    railColor: '#CBD5E1',
+    bumperColor: '#DC2626',
+    targetColor: '#F97316',
+  },
 ];
 
 const LEGACY_THEME_ID_MAP: Record<string, TableThemeId> = {
@@ -101,7 +134,10 @@ export function resolveThemeId(themeId?: string | null): TableThemeId {
     themeId === 'ocean' ||
     themeId === 'red-horror' ||
     themeId === 'basketball' ||
-    themeId === 'black-hole'
+    themeId === 'black-hole' ||
+    themeId === 'ice' ||
+    themeId === 'france' ||
+    themeId === 'ninja'
   ) {
     return themeId;
   }

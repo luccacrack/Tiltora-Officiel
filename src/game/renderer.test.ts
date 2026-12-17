@@ -47,8 +47,8 @@ function createSpyCanvasContext() {
   };
 }
 
-test('renderPinballFrame and renderEditorPreview render every placeable element across all 6 themes with finite coordinates', () => {
-  assert.equal(TABLE_THEMES.length, 6);
+test('renderPinballFrame and renderEditorPreview render every placeable element across all 9 themes with finite coordinates', () => {
+  assert.equal(TABLE_THEMES.length, 9);
 
   for (let themeIdx = 0; themeIdx < TABLE_THEMES.length; themeIdx++) {
     const table = createDefaultBaseTableData(themeIdx);
