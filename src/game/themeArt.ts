@@ -62,6 +62,30 @@ export const THEME_VISUAL_META: Record<TableThemeId, ThemeVisualMeta> = {
     borderGlowClass: 'border-red-500/45',
     previewGradient: 'from-[#2B0910] via-[#120609] to-[#360A12]',
   },
+  basketball: {
+    id: 'basketball',
+    name: 'Basket Ball',
+    tagline: 'Parquet · Orange & Bleu Arène',
+    badgeClass: 'border-orange-500/55 bg-orange-950/70 text-orange-200',
+    bezelClass: 'cabinet-bezel-basketball border-orange-400/50',
+    dmdPanelClass: 'dmd-panel-basketball',
+    dmdScoreClass: 'text-orange-300 dmd-score-glow-basketball',
+    accentTextClass: 'text-orange-300',
+    borderGlowClass: 'border-orange-400/50',
+    previewGradient: 'from-[#6D3B17] via-[#3F200C] to-[#1D3557]',
+  },
+  'black-hole': {
+    id: 'black-hole',
+    name: 'Trou Noir',
+    tagline: 'Singularité · Violet & Or Cosmique',
+    badgeClass: 'border-purple-500/55 bg-purple-950/70 text-purple-200',
+    bezelClass: 'cabinet-bezel-black-hole border-purple-400/50',
+    dmdPanelClass: 'dmd-panel-black-hole',
+    dmdScoreClass: 'text-purple-300 dmd-score-glow-black-hole',
+    accentTextClass: 'text-purple-300',
+    borderGlowClass: 'border-purple-400/50',
+    previewGradient: 'from-[#1B0D3B] via-[#070414] to-[#3B2314]',
+  },
 };
 
 export function getThemeVisualMeta(themeId?: string | null): ThemeVisualMeta {

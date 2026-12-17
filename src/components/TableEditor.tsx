@@ -2280,7 +2280,7 @@ export function TableEditor({
                         Tous les éléments du plateau adoptent les couleurs &amp; reliefs du thème
                       </span>
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                       {TABLE_THEMES.map((t) => {
                         const active = normalizedData.theme.id === t.id;
                         const meta = getThemeVisualMeta(t.id);

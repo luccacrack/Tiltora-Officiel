@@ -74,6 +74,10 @@ function getThemeSkirtColor(themeId: TableThemeId): string {
       return '#0B4659';
     case 'red-horror':
       return '#45090E';
+    case 'basketball':
+      return '#1E3A8A';
+    case 'black-hole':
+      return '#2E1065';
     default:
       return '#281452';
   }
@@ -87,6 +91,10 @@ function getThemeCoreDarkColor(themeId: TableThemeId): string {
       return '#05151F';
     case 'red-horror':
       return '#140508';
+    case 'basketball':
+      return '#141B2D';
+    case 'black-hole':
+      return '#070312';
     default:
       return '#0B0720';
   }
@@ -100,6 +108,10 @@ function getThemeRubberColor(themeId: TableThemeId): [string, string] {
       return ['#ECFEFF', '#67E8F9'];
     case 'red-horror':
       return ['#FECACA', '#991B1B'];
+    case 'basketball':
+      return ['#F8FAFC', '#3B82F6'];
+    case 'black-hole':
+      return ['#F3E8FF', '#9333EA'];
     default:
       return ['#F8FAFC', '#94A3B8'];
   }
@@ -116,7 +128,13 @@ function drawMachinedBolt(
   g.addColorStop(0, '#FFFFFF');
   g.addColorStop(
     0.55,
-    themeId === 'desert' ? '#FBBF24' : themeId === 'red-horror' ? '#F87171' : '#CBD5E1',
+    themeId === 'desert' || themeId === 'black-hole'
+      ? '#FBBF24'
+      : themeId === 'red-horror'
+        ? '#F87171'
+        : themeId === 'basketball'
+          ? '#FB923C'
+          : '#CBD5E1',
   );
   g.addColorStop(1, '#1E293B');
   ctx.fillStyle = g;
@@ -217,6 +235,82 @@ export function drawThemedPlayfieldBackdrop(
     ctx.lineTo(222, 680);
     ctx.moveTo(74, 558);
     ctx.lineTo(370, 558);
+    ctx.stroke();
+  } else if (themeId === 'basketball') {
+    // Parquet verni plat + lignes de terrain de basket (cercle central & raquette)
+    for (let x = 24, idx = 0; x <= 400; x += 28, idx++) {
+      ctx.fillStyle = idx % 2 === 0 ? 'rgba(255, 220, 175, 0.045)' : 'rgba(40, 18, 5, 0.07)';
+      ctx.fillRect(x, 40, 28, 700);
+    }
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.17)';
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(32, 152, 372, 520);
+
+    // Ligne médiane & rond central du terrain
+    ctx.beginPath();
+    ctx.moveTo(32, 420);
+    ctx.lineTo(404, 420);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(37, 99, 235, 0.24)';
+    ctx.beginPath();
+    ctx.arc(222, 420, 44, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Raquette peinte au-dessus des batteurs
+    ctx.fillStyle = 'rgba(234, 88, 12, 0.18)';
+    ctx.fillRect(166, 514, 112, 146);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.strokeRect(166, 514, 112, 146);
+    ctx.beginPath();
+    ctx.arc(222, 514, 56, Math.PI, 0);
+    ctx.stroke();
+    // Arc à 3 points
+    ctx.strokeStyle = 'rgba(96, 165, 250, 0.26)';
+    ctx.beginPath();
+    ctx.arc(222, 588, 116, Math.PI * 1.08, Math.PI * 1.92);
+    ctx.stroke();
+  } else if (themeId === 'black-hole') {
+    // Champ stellaire discret + disque d'accrétion & puits gravitationnel plat
+    for (let i = 0; i < 28; i++) {
+      const sx = 36 + ((i * 73) % 370);
+      const sy = 64 + ((i * 137) % 630);
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(251, 191, 36, 0.35)' : 'rgba(216, 180, 254, 0.32)';
+      ctx.beginPath();
+      ctx.arc(sx, sy, i % 4 === 0 ? 1.5 : 0.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Grille spatio-temporelle subtile
+    ctx.strokeStyle = 'rgba(168, 85, 247, 0.1)';
+    ctx.lineWidth = 1;
+    for (let y = 160; y <= 660; y += 44) {
+      ctx.beginPath();
+      ctx.moveTo(32, y);
+      ctx.lineTo(404, y);
+      ctx.stroke();
+    }
+
+    // Cœur de singularité plat + anneau d'accrétion doré & violet
+    const voidGrad = ctx.createRadialGradient(222, 340, 8, 222, 340, 110);
+    voidGrad.addColorStop(0, 'rgba(2, 1, 8, 0.92)');
+    voidGrad.addColorStop(0.28, 'rgba(251, 191, 36, 0.24)');
+    voidGrad.addColorStop(0.56, 'rgba(168, 85, 247, 0.16)');
+    voidGrad.addColorStop(1, 'transparent');
+    ctx.fillStyle = voidGrad;
+    ctx.beginPath();
+    ctx.arc(222, 340, 110, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.28)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(222, 340, 74, 34, -0.25, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(192, 132, 252, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(222, 340, 94, 46, -0.25, 0, Math.PI * 2);
     ctx.stroke();
   } else {
     // Red Horror : Filière gothique sobre + sceau écarlate gravé à plat
@@ -1102,6 +1196,27 @@ export function drawThemedBumper(
       ctx.beginPath();
       ctx.arc(-b.radius * 0.12, -b.radius * 0.14, b.radius * 0.22, 0.2, Math.PI * 1.1);
       ctx.stroke();
+    } else if (themeId === 'basketball') {
+      // Rainures caractéristiques du ballon de basket sur le capot
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(-b.radius * 0.56, 0);
+      ctx.lineTo(b.radius * 0.56, 0);
+      ctx.moveTo(0, -b.radius * 0.56);
+      ctx.lineTo(0, b.radius * 0.56);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(-b.radius * 0.46, 0, b.radius * 0.34, -1.05, 1.05);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(b.radius * 0.46, 0, b.radius * 0.34, Math.PI - 1.05, Math.PI + 1.05);
+      ctx.stroke();
+    } else if (themeId === 'black-hole') {
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.65)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, b.radius * 0.48, b.radius * 0.22, -0.35, 0, Math.PI * 2);
+      ctx.stroke();
     } else {
       ctx.beginPath();
       ctx.moveTo(-b.radius * 0.24, 0);
@@ -1440,7 +1555,14 @@ export function drawThemedPlunger(
   const plungerTopY = plungerY + charge * 22;
 
   ctx.save();
-  ctx.strokeStyle = themeId === 'desert' ? '#D97706' : themeId === 'red-horror' ? '#991B1B' : '#94A3B8';
+  ctx.strokeStyle =
+    themeId === 'desert' || themeId === 'black-hole'
+      ? '#D97706'
+      : themeId === 'red-horror'
+        ? '#991B1B'
+        : themeId === 'basketball'
+          ? '#F97316'
+          : '#94A3B8';
   ctx.lineWidth = 3;
   ctx.beginPath();
   const coils = 6;
