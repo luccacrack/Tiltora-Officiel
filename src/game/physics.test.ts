@@ -5,6 +5,10 @@ import {
   TABLE_THEMES,
   computeTableSignature,
   createDefaultBaseTableData,
+  getWallCurveOffsetFromPoint,
+  getWallSegmentApex,
+  getWallSubSegments,
+  getWallSvgPath,
   normalizeTableData,
   resolveTableTheme,
   validateTableData,
@@ -608,6 +612,66 @@ test('TABLE_THEMES exposes all 12 themes including Volcan, Roller Dance & Pingou
     stepPinballSimulation(sim, 1 / 60, idleInput);
     assert.equal(sim.isGameOver, false);
   }
+});
+
+test('curved multi-point walls sample accurately, bounce the ball along the curve, and validate bounds', () => {
+  const p1 = { x: 120, y: 420 };
+  const p2 = { x: 260, y: 420 };
+  const curve = -80;
+  const apex = getWallSegmentApex(p1, p2, curve);
+  assert.ok(apex.y < 400, `Expected upward arch apex, got y=${apex.y}`);
+  const backOffset = getWallCurveOffsetFromPoint(p1, p2, apex);
+  assert.equal(backOffset, curve);
+
+  const table = createDefaultBaseTableData(0);
+  table.walls.push({
+    id: 'curved-arch',
+    x1: p1.x,
+    y1: p1.y,
+    x2: p2.x,
+    y2: p2.y,
+    points: [p1, p2],
+    curves: [curve],
+    closed: false,
+    elasticity: 0.85,
+  });
+  assert.equal(validateTableData(table), null);
+
+  const subSegs = getWallSubSegments(table.walls[table.walls.length - 1], 12);
+  assert.equal(subSegs.length, 12);
+  const svgPath = getWallSvgPath(table.walls[table.walls.length - 1]);
+  assert.ok(svgPath.startsWith('M 120 420 Q '), `Expected quadratic Bezier SVG path, got ${svgPath}`);
+
+  // A ball dropped onto the apex of the curved arch (y = apex.y) must bounce upward before reaching chord y = 420
+  const sim = createPinballSimulation(table);
+  sim.balls[0].inShooterLane = false;
+  sim.balls[0].x = apex.x;
+  sim.balls[0].y = apex.y - 14;
+  sim.balls[0].vx = 0;
+  sim.balls[0].vy = 260;
+
+  let bouncedAboveChord = false;
+  for (let i = 0; i < 20; i++) {
+    stepPinballSimulation(sim, 1 / 60, idleInput);
+    if (sim.balls[0].vy < -40 && sim.balls[0].y < 405) {
+      bouncedAboveChord = true;
+      break;
+    }
+  }
+  assert.ok(bouncedAboveChord, 'Ball should bounce off the curved wall apex well above the straight chord');
+
+  // Invalid single-point wall fails validation
+  const badTable = createDefaultBaseTableData(0);
+  badTable.walls.push({
+    id: 'bad-wall',
+    x1: 100,
+    y1: 200,
+    x2: 180,
+    y2: 200,
+    points: [{ x: 100, y: 200 }],
+    elasticity: 0.7,
+  });
+  assert.ok(validateTableData(badTable) !== null);
 });
 
 

@@ -110,7 +110,7 @@ export function AdminPanel({ tables, onTableUpdated, onDeleteTable }: AdminPanel
       <div>
         <h1 className="text-2xl font-bold text-white">Panneau d’administration</h1>
         <p className="mt-1 text-sm text-slate-400">
-          Gérez le statut Officiel, la validation Admin des tables communautaires, le palier +3 crédits ou supprimez n’importe quelle table (même officielle).
+          Gérez le statut Officiel, la validation Admin des tables communautaires, le palier +2 crédits ou supprimez n’importe quelle table (même officielle).
         </p>
       </div>
 
@@ -142,10 +142,10 @@ export function AdminPanel({ tables, onTableUpdated, onDeleteTable }: AdminPanel
                   {eligible ? (
                     <span className="inline-flex items-center gap-1.5 text-emerald-400 font-medium">
                       <ShieldCheck className="w-4 h-4" />
-                      Bonus +3 crédits actif ({formatThresholdCompact(d.bonusThreshold)})
+                      Bonus +2 crédits actif ({formatThresholdCompact(d.bonusThreshold)})
                     </span>
                   ) : (
-                    <span className="text-slate-400">Bonus +3 crédits désactivé</span>
+                    <span className="text-slate-400">Bonus +2 crédits désactivé</span>
                   )}
                 </div>
               </div>
@@ -201,7 +201,7 @@ export function AdminPanel({ tables, onTableUpdated, onDeleteTable }: AdminPanel
                     htmlFor={`admin-threshold-${table.id}`}
                     className="block text-xs font-medium text-slate-400"
                   >
-                    Palier +3 crédits (points)
+                    Palier +2 crédits (points)
                   </label>
                   <input
                     id={`admin-threshold-${table.id}`}

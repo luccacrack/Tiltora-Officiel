@@ -52,12 +52,29 @@ test('renderPinballFrame and renderEditorPreview render every placeable element 
 
   for (let themeIdx = 0; themeIdx < TABLE_THEMES.length; themeIdx++) {
     const table = createDefaultBaseTableData(themeIdx);
-    // Inclure tous les styles de bumpers (round, square, triangle, slingshot)
+    // Inclure tous les styles de bumpers (round, square, triangle, slingshot) et un mur courbé fermé
     table.bumpers.push(
       { id: `sq-${themeIdx}`, x: 140, y: 360, radius: 22, points: 250_000, label: 'SQ', shape: 'square', angle: 0.3 },
       { id: `tr-${themeIdx}`, x: 300, y: 360, radius: 22, points: 250_000, label: 'TR', shape: 'triangle', angle: -0.2 },
       { id: `sl-${themeIdx}`, x: 100, y: 560, radius: 24, points: 200_000, label: 'SL', shape: 'slingshot', angle: 0.1 },
     );
+    const curvedWallId = `cw-${themeIdx}`;
+    table.walls.push({
+      id: curvedWallId,
+      x1: 180,
+      y1: 300,
+      x2: 240,
+      y2: 300,
+      points: [
+        { x: 180, y: 300 },
+        { x: 240, y: 300 },
+        { x: 240, y: 350 },
+        { x: 180, y: 350 },
+      ],
+      curves: [-24, 24, 24, -24],
+      closed: true,
+      elasticity: 0.8,
+    });
 
     const sim = createPinballSimulation(table);
     sim.balls[0].inShooterLane = false;
@@ -77,7 +94,7 @@ test('renderPinballFrame and renderEditorPreview render every placeable element 
     assert.ok(ctx.ops.length > 150, `Expected rich 3D draw calls for theme ${table.theme.id}`);
 
     const editorCtx = createSpyCanvasContext();
-    renderEditorPreview(editorCtx, table, table.ramps![0].id);
+    renderEditorPreview(editorCtx, table, themeIdx % 2 === 0 ? table.ramps![0].id : curvedWallId);
     assert.ok(editorCtx.ops.length > 150, `Expected editor preview draw calls for theme ${table.theme.id}`);
   }
 });

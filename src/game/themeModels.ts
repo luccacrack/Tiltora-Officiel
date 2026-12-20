@@ -1,11 +1,90 @@
 import {
   PLAYFIELD_HEIGHT,
   PLAYFIELD_WIDTH,
+  getWallCurves,
+  getWallPoints,
+  getWallSegmentControlPoint,
+  getWallSegmentCount,
   resolveThemeId,
   type PinballTableData,
   type TableTheme,
   type TableThemeId,
+  type WallElement,
 } from '../shared/tableTypes';
+import { getThemeBackdropUrl } from './themeArt';
+
+const themeBackdropImageCache = new Map<TableThemeId, HTMLImageElement | null>();
+const themeBackdropListeners = new Map<TableThemeId, Set<() => void>>();
+
+function notifyThemeBackdropLoaded(themeId: TableThemeId): void {
+  const listeners = themeBackdropListeners.get(themeId);
+  if (!listeners) return;
+  for (const cb of listeners) cb();
+}
+
+export function onThemeBackdropLoaded(themeId: TableThemeId, cb: () => void): () => void {
+  let set = themeBackdropListeners.get(themeId);
+  if (!set) {
+    set = new Set();
+    themeBackdropListeners.set(themeId, set);
+  }
+  set.add(cb);
+  return () => {
+    set?.delete(cb);
+  };
+}
+
+function getThemeBackdropImage(themeId: TableThemeId): HTMLImageElement | null {
+  if (typeof Image === 'undefined') return null;
+  if (themeBackdropImageCache.has(themeId)) {
+    const cached = themeBackdropImageCache.get(themeId) ?? null;
+    return cached && cached.complete && cached.naturalWidth > 0 ? cached : null;
+  }
+  const url = getThemeBackdropUrl(themeId);
+  if (!url) {
+    themeBackdropImageCache.set(themeId, null);
+    return null;
+  }
+  const img = new Image();
+  img.decoding = 'async';
+  img.onload = () => {
+    notifyThemeBackdropLoaded(themeId);
+  };
+  img.onerror = () => {
+    themeBackdropImageCache.set(themeId, null);
+  };
+  img.src = url;
+  themeBackdropImageCache.set(themeId, img);
+  return img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+function traceWallPath(
+  ctx: CanvasRenderingContext2D,
+  wall: WallElement,
+  offsetX = 0,
+  offsetY = 0,
+): void {
+  const pts = getWallPoints(wall);
+  if (pts.length < 2) return;
+  const curves = getWallCurves(wall);
+  const segCount = getWallSegmentCount(wall);
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x + offsetX, pts[0].y + offsetY);
+  for (let i = 0; i < segCount; i++) {
+    const p1 = pts[i];
+    const p2 = pts[(i + 1) % pts.length];
+    const curve = curves[i] ?? 0;
+    if (Math.abs(curve) < 0.75) {
+      ctx.lineTo(p2.x + offsetX, p2.y + offsetY);
+    } else {
+      const { cx, cy } = getWallSegmentControlPoint(p1, p2, curve);
+      ctx.quadraticCurveTo(cx + offsetX, cy + offsetY, p2.x + offsetX, p2.y + offsetY);
+    }
+  }
+  if (wall.closed && pts.length >= 3) {
+    ctx.closePath();
+  }
+}
 
 export interface ThemeDrawContext {
   themeId: TableThemeId;
@@ -765,7 +844,7 @@ export function drawThemedPlayfieldBackdrop(
 ): void {
   const { themeId, theme, elapsed } = dctx;
 
-  // 1. Surface laquée 2.5D propre & riche (sans photo écrasée en fond)
+  // 1. Surface laquée 2.5D propre & riche (ou illustration Nano Banana sur mesure si disponible)
   const bgGrad = ctx.createLinearGradient(0, 0, 0, PLAYFIELD_HEIGHT);
   bgGrad.addColorStop(0, theme.surfaceColor);
   bgGrad.addColorStop(0.48, theme.surfaceSecondary);
@@ -773,16 +852,43 @@ export function drawThemedPlayfieldBackdrop(
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, PLAYFIELD_WIDTH, PLAYFIELD_HEIGHT);
 
-  // Projecteur zénithal subtil sur le plateau verni
-  const spotGrad = ctx.createRadialGradient(222, 330, 30, 222, 350, 340);
-  spotGrad.addColorStop(0, `${theme.accentColor}1C`);
-  spotGrad.addColorStop(0.55, `${theme.railColor}0C`);
-  spotGrad.addColorStop(1, 'rgba(3, 5, 10, 0.45)');
-  ctx.fillStyle = spotGrad;
-  ctx.fillRect(0, 0, PLAYFIELD_WIDTH, PLAYFIELD_HEIGHT);
+  const backdropImg = getThemeBackdropImage(themeId);
+  if (backdropImg) {
+    const imgRatio = backdropImg.naturalWidth / Math.max(1, backdropImg.naturalHeight);
+    const canvasRatio = PLAYFIELD_WIDTH / PLAYFIELD_HEIGHT;
+    let sx = 0;
+    let sy = 0;
+    let sw = backdropImg.naturalWidth;
+    let sh = backdropImg.naturalHeight;
+    if (imgRatio > canvasRatio) {
+      sw = backdropImg.naturalHeight * canvasRatio;
+      sx = (backdropImg.naturalWidth - sw) * 0.5;
+    } else {
+      sh = backdropImg.naturalWidth / canvasRatio;
+      sy = (backdropImg.naturalHeight - sh) * 0.5;
+    }
+    ctx.drawImage(backdropImg, sx, sy, sw, sh, 0, 0, PLAYFIELD_WIDTH, PLAYFIELD_HEIGHT);
 
-  // 2. Sérigraphie plate propre sur le plateau (adaptée à chaque thème, zéro 3D grossière)
+    // Voile de contraste calibré pour garder la bille chromée, les murs et les inserts ultra lisibles
+    const scrimGrad = ctx.createRadialGradient(222, 360, 40, 222, 380, 420);
+    scrimGrad.addColorStop(0, 'rgba(5, 8, 16, 0.18)');
+    scrimGrad.addColorStop(0.68, 'rgba(5, 8, 16, 0.30)');
+    scrimGrad.addColorStop(1, 'rgba(3, 5, 10, 0.54)');
+    ctx.fillStyle = scrimGrad;
+    ctx.fillRect(0, 0, PLAYFIELD_WIDTH, PLAYFIELD_HEIGHT);
+  } else {
+    // Projecteur zénithal subtil sur le plateau verni
+    const spotGrad = ctx.createRadialGradient(222, 330, 30, 222, 350, 340);
+    spotGrad.addColorStop(0, `${theme.accentColor}1C`);
+    spotGrad.addColorStop(0.55, `${theme.railColor}0C`);
+    spotGrad.addColorStop(1, 'rgba(3, 5, 10, 0.45)');
+    ctx.fillStyle = spotGrad;
+    ctx.fillRect(0, 0, PLAYFIELD_WIDTH, PLAYFIELD_HEIGHT);
+  }
+
+  // 2. Sérigraphie plate propre sur le plateau (affichée si aucune illustration Nano Banana chargée)
   ctx.save();
+  if (!backdropImg) {
   if (themeId === 'neon') {
     // Grille synthwave épurée et nette + arcs de piste néon plats sur le plateau
     ctx.strokeStyle = 'rgba(34, 211, 238, 0.1)';
@@ -1005,6 +1111,7 @@ export function drawThemedPlayfieldBackdrop(
 
   // Symbole central grand format propre à chaque thème (Tour Eiffel, Volcan, Roller, Panier, Pingouin...)
   drawThemeCenterSymbol(ctx, themeId, theme, elapsed);
+  }
 
   // 3. Inserts rétro-éclairés Pro incrustés au centre du plateau (Multiplicateurs 2X..6X + Chevrons)
   const multValues = [2, 3, 4, 5, 6];
@@ -1206,6 +1313,7 @@ export function drawThemedCabinetWalls(
   const { themeId, theme } = dctx;
   ctx.save();
   ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
 
   // Passe 1 : Ombre portée douce 2.5D
   ctx.strokeStyle = 'rgba(0, 0, 0, 0.58)';
@@ -1214,6 +1322,10 @@ export function drawThemedCabinetWalls(
     ctx.beginPath();
     ctx.moveTo(seg.x1 + 1.5, seg.y1 + 4.5);
     ctx.lineTo(seg.x2 + 1.5, seg.y2 + 4.5);
+    ctx.stroke();
+  }
+  for (const w of customWalls) {
+    traceWallPath(ctx, w, 1.5, 4.5);
     ctx.stroke();
   }
 
@@ -1226,6 +1338,10 @@ export function drawThemedCabinetWalls(
     ctx.lineTo(seg.x2, seg.y2 + 2.2);
     ctx.stroke();
   }
+  for (const w of customWalls) {
+    traceWallPath(ctx, w, 0, 2.2);
+    ctx.stroke();
+  }
 
   // Passe 3 : Rail supérieur poli
   ctx.strokeStyle = themeId === 'red-horror' ? '#B91C1C' : theme.railColor;
@@ -1234,6 +1350,10 @@ export function drawThemedCabinetWalls(
     ctx.beginPath();
     ctx.moveTo(seg.x1, seg.y1);
     ctx.lineTo(seg.x2, seg.y2);
+    ctx.stroke();
+  }
+  for (const w of customWalls) {
+    traceWallPath(ctx, w, 0, 0);
     ctx.stroke();
   }
 
@@ -1246,11 +1366,16 @@ export function drawThemedCabinetWalls(
     ctx.lineTo(seg.x2, seg.y2 - 1.1);
     ctx.stroke();
   }
-
-  // Plots de fixation 2.5D aux extrémités des murs custom
   for (const w of customWalls) {
-    drawMachinedBolt(ctx, w.x1, w.y1, 3.2, themeId);
-    drawMachinedBolt(ctx, w.x2, w.y2, 3.2, themeId);
+    traceWallPath(ctx, w, 0, -1.1);
+    ctx.stroke();
+  }
+
+  // Plots de fixation 2.5D sur chaque point des murs personnalisés
+  for (const w of customWalls) {
+    for (const pt of getWallPoints(w)) {
+      drawMachinedBolt(ctx, pt.x, pt.y, 3.2, themeId);
+    }
   }
 
   // Porte à sens unique du lanceur

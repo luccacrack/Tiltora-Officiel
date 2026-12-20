@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  BONUS_CREDITS_REWARD,
   HOUR_MS,
   MAX_CREDITS,
+  applyBonusCredits,
   calculateCreditRegen,
   evaluateBonusEligibility,
   getNextRegenRemainingMs,
@@ -39,7 +41,8 @@ test('regen does not grant credits when already at or above cap', () => {
   assert.equal(res.lastCreditRegenMs, start + 2 * HOUR_MS);
 });
 
-test('bonus +3 triggers only on ranked official or admin-verified tables, once per run', () => {
+test('bonus +2 triggers only on ranked official or admin-verified tables, once per run', () => {
+  assert.equal(BONUS_CREDITS_REWARD, 2);
   // Officielle + classée + palier atteint -> true
   assert.equal(
     evaluateBonusEligibility({
@@ -139,5 +142,13 @@ test('editing a community table clears admin verification and bonus threshold', 
     bonusThreshold: 100_000_000,
     bonusCleared: false,
   });
+});
+
+test('applyBonusCredits awards +2 and strictly enforces MAX_CREDITS (20) cap', () => {
+  assert.deepEqual(applyBonusCredits(10), { credits: 12, added: 2 });
+  assert.deepEqual(applyBonusCredits(18), { credits: 20, added: 2 });
+  assert.deepEqual(applyBonusCredits(19), { credits: 20, added: 1 });
+  assert.deepEqual(applyBonusCredits(20), { credits: 20, added: 0 });
+  assert.deepEqual(applyBonusCredits(22), { credits: 20, added: 0 });
 });
 

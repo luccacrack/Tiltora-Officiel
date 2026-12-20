@@ -156,7 +156,7 @@ export function AccountModal({
                   Solde de crédits
                 </span>
                 <span className="font-mono-num text-lg font-bold text-amber-300">
-                  {profile.credits} / {MAX_CREDITS} max horaire
+                  {profile.credits} / {MAX_CREDITS} max
                 </span>
               </div>
               <div className="flex items-center justify-between text-xs text-slate-400">

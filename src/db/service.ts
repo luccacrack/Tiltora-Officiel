@@ -613,13 +613,18 @@ export async function finishRunForPlayer(uid: string, runId: number, rawScore: n
         .where(eq(gameRuns.id, run.id));
 
       let updatedCredits = player.credits;
+      let bonusCreditsAdded = 0;
       if (bonusEligible) {
+        const prevCredits = player.credits;
         const [creditedPlayer] = await tx
           .update(players)
-          .set({ credits: sql`${players.credits} + ${BONUS_CREDITS_REWARD}` })
+          .set({
+            credits: sql`LEAST(${MAX_CREDITS}, ${players.credits} + ${BONUS_CREDITS_REWARD})`,
+          })
           .where(eq(players.id, player.id))
           .returning();
         updatedCredits = creditedPlayer.credits;
+        bonusCreditsAdded = Math.max(0, updatedCredits - prevCredits);
       }
 
       let isNewRecord = false;
@@ -670,7 +675,7 @@ export async function finishRunForPlayer(uid: string, runId: number, rawScore: n
         finalScore: cleanScore,
         mode: run.mode as RunMode,
         bonusAwarded: bonusEligible,
-        bonusCredits: bonusEligible ? BONUS_CREDITS_REWARD : 0,
+        bonusCredits: bonusEligible ? bonusCreditsAdded : 0,
         credits: updatedCredits,
         totalBestScore,
         isNewRecord,

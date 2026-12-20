@@ -2,7 +2,7 @@ export const MAX_CREDITS = 20;
 export const CREDITS_PER_HOUR = 10;
 export const HOUR_MS = 60 * 60 * 1000;
 export const GAME_COST_CREDITS = 1;
-export const BONUS_CREDITS_REWARD = 3;
+export const BONUS_CREDITS_REWARD = 2;
 
 export type RunMode = 'ranked' | 'free';
 
@@ -45,7 +45,7 @@ export function calculateCreditRegen(
     };
   }
 
-  // Si déjà au plafond (ou au-dessus via un bonus +3), on cale l'horodatage à maintenant
+  // Si déjà au plafond (ou au-dessus via un ancien solde), on cale l'horodatage à maintenant
   // afin d'éviter le stockage d'heures latentes au-delà du plafond.
   if (safeCredits >= maxCredits) {
     return {
@@ -97,8 +97,30 @@ export interface BonusEvaluationInput {
   bonusClaimedThisRun: boolean;
 }
 
+export interface BonusCreditsResult {
+  credits: number;
+  added: number;
+}
+
 /**
- * Règle stricte d'attribution du bonus +3 crédits :
+ * Applique la récompense bonus (+2 crédits) en respectant strictement le plafond MAX_CREDITS (20).
+ */
+export function applyBonusCredits(
+  currentCredits: number,
+  reward: number = BONUS_CREDITS_REWARD,
+  maxCredits: number = MAX_CREDITS,
+): BonusCreditsResult {
+  const safeCurrent = Math.max(0, Math.floor(currentCredits));
+  const safeReward = Math.max(0, Math.floor(reward));
+  const nextCredits = Math.min(maxCredits, safeCurrent + safeReward);
+  return {
+    credits: nextCredits,
+    added: Math.max(0, nextCredits - safeCurrent),
+  };
+}
+
+/**
+ * Règle stricte d'attribution du bonus +2 crédits :
  * - Uniquement en partie officielle/classée (1 crédit dépensé)
  * - Uniquement sur une table officielle OU validée par l'admin
  * - Score >= palier de la table (bonusThreshold > 0)
@@ -128,7 +150,7 @@ export interface EditedTableModerationResult {
 
 /**
  * Lorsqu'une table communautaire est modifiée par son créateur (ou via l'éditeur),
- * toute validation Admin et tout palier bonus +3 crédits accordés précédemment sont réinitialisés.
+ * toute validation Admin et tout palier bonus +2 crédits accordés précédemment sont réinitialisés.
  */
 export function resolveEditedTableModeration(existing: {
   isOfficial: boolean;

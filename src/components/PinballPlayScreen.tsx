@@ -18,6 +18,8 @@ import {
   X,
 } from 'lucide-react';
 import {
+  BONUS_CREDITS_REWARD,
+  MAX_CREDITS,
   canTableGrantBonus,
   evaluateBonusEligibility,
   formatScore,
@@ -903,7 +905,7 @@ export function PinballPlayScreen({
                     <>
                       <span aria-hidden="true">·</span>
                       <span className="text-amber-300">
-                        Palier +3 crédits : {formatThresholdCompact(table.bonusThreshold)}
+                        Palier +{BONUS_CREDITS_REWARD} crédits : {formatThresholdCompact(table.bonusThreshold)}
                       </span>
                     </>
                   )}
@@ -1057,8 +1059,12 @@ export function PinballPlayScreen({
                     )}
                     {finishResult.bonusAwarded && (
                       <div className="flex items-center justify-between text-amber-300 font-semibold">
-                        <span>Palier atteint : +3 crédits offerts !</span>
-                        <Coins className="w-4 h-4" />
+                        <span>
+                          {finishResult.bonusCredits > 0
+                            ? `Palier atteint : +${finishResult.bonusCredits} crédit${finishResult.bonusCredits > 1 ? 's' : ''} offert${finishResult.bonusCredits > 1 ? 's' : ''} !`
+                            : `Palier atteint : solde déjà au max (${MAX_CREDITS}).`}
+                        </span>
+                        <Coins className="w-4 h-4 shrink-0" />
                       </div>
                     )}
                     <div className="flex items-center justify-between text-slate-300">
@@ -1070,7 +1076,7 @@ export function PinballPlayScreen({
 
                 {activeMode === 'free' && (
                   <p className="mt-3 text-xs text-slate-400">
-                    Mode Libre : score non enregistré au classement et sans bonus +3 crédits.
+                    Mode Libre : score non enregistré au classement et sans bonus +{BONUS_CREDITS_REWARD} crédits.
                   </p>
                 )}
 
@@ -1465,14 +1471,14 @@ export function PinballPlayScreen({
             </div>
           </div>
 
-          {/* Palier Bonus +3 crédits */}
+          {/* Palier Bonus +2 crédits */}
           <div className="border-t border-slate-800 pt-4">
             {bonusEligibleTable ? (
               <div>
                 <div className="flex items-center justify-between text-xs">
                   <span className="inline-flex items-center gap-1.5 font-medium text-slate-200">
                     <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                    Palier Bonus +3 crédits
+                    Palier Bonus +{BONUS_CREDITS_REWARD} crédits
                   </span>
                   <span className="font-mono-num text-amber-300">
                     {formatThresholdCompact(table.bonusThreshold)} pts
@@ -1490,13 +1496,13 @@ export function PinballPlayScreen({
                   {activeMode !== 'ranked'
                     ? 'Disponible uniquement en Partie Classée.'
                     : hudBonusClaimed
-                      ? 'Palier atteint : +3 crédits validés en fin de partie (1x/partie).'
-                      : `Atteignez ${formatScore(table.bonusThreshold)} pts pour gagner +3 crédits.`}
+                      ? `Palier atteint : jusqu’à +${BONUS_CREDITS_REWARD} crédits validés en fin de partie (plafond ${MAX_CREDITS}).`
+                      : `Atteignez ${formatScore(table.bonusThreshold)} pts pour gagner +${BONUS_CREDITS_REWARD} crédits (max ${MAX_CREDITS}).`}
                 </p>
               </div>
             ) : (
               <p className="text-xs text-slate-400">
-                Table communautaire non validée : pas de palier +3 crédits sur cette table.
+                Table communautaire non validée : pas de palier +{BONUS_CREDITS_REWARD} crédits sur cette table.
               </p>
             )}
           </div>

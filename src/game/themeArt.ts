@@ -160,6 +160,25 @@ export const THEME_VISUAL_META: Record<TableThemeId, ThemeVisualMeta> = {
   },
 };
 
+export const THEME_BACKDROP_URLS: Record<TableThemeId, string> = {
+  neon: '/src/assets/images/playfield_neon_art_1797761195074.jpg',
+  desert: '/src/assets/images/playfield_desert_art_1797761195920.jpg',
+  ocean: '/src/assets/images/playfield_ocean_art_1797761195905.jpg',
+  'red-horror': '/src/assets/images/playfield_horror_art_1797761196037.jpg',
+  basketball: '/src/assets/images/playfield_basketball_art_1797761196932.jpg',
+  'black-hole': '/src/assets/images/playfield_blackhole_art_1797761195720.jpg',
+  ice: '/src/assets/images/playfield_ice_art_1797761805405.jpg',
+  france: '/src/assets/images/playfield_france_art_1797761808030.jpg',
+  ninja: '/src/assets/images/playfield_ninja_art_1797761805968.jpg',
+  volcano: '/src/assets/images/playfield_volcano_art_1797761807027.jpg',
+  'roller-dance': '/src/assets/images/playfield_rollerdance_art_1797761805969.jpg',
+  penguin: '/src/assets/images/playfield_penguin_art_1797761808576.jpg',
+};
+
+export function getThemeBackdropUrl(themeId?: string | null): string {
+  return THEME_BACKDROP_URLS[resolveThemeId(themeId)];
+}
+
 export function getThemeVisualMeta(themeId?: string | null): ThemeVisualMeta {
   return THEME_VISUAL_META[resolveThemeId(themeId)];
 }

@@ -235,6 +235,11 @@ export interface SlingshotElement {
   points: number;
 }
 
+export interface WallPoint {
+  x: number;
+  y: number;
+}
+
 export interface WallElement {
   id: string;
   x1: number;
@@ -242,6 +247,12 @@ export interface WallElement {
   x2: number;
   y2: number;
   elasticity: number;
+  /** Optional ordered points for multi-point polyline or curved walls. */
+  points?: WallPoint[];
+  /** Optional normal curve offset (px) per segment connecting point i -> i+1 (and last -> 0 if closed). */
+  curves?: number[];
+  /** If true, closes the loop from the last point back to the first point. */
+  closed?: boolean;
 }
 
 export interface BonusLaneElement {
@@ -585,6 +596,180 @@ export function getRampControlPoint(ramp: RampElement): { cx: number; cy: number
     cx: Math.max(40, Math.min(395, midX)),
     cy: Math.max(48, Math.min(420, topY)),
   };
+}
+
+export const WALL_MAX_POINTS = 24;
+export const WALL_MAX_CURVE_OFFSET = 180;
+
+export function getWallPoints(wall: WallElement): WallPoint[] {
+  if (Array.isArray(wall.points) && wall.points.length >= 2) {
+    return wall.points.map((p) => ({ x: p.x, y: p.y }));
+  }
+  return [
+    { x: wall.x1, y: wall.y1 },
+    { x: wall.x2, y: wall.y2 },
+  ];
+}
+
+export function getWallSegmentCount(wall: WallElement): number {
+  const pts = getWallPoints(wall);
+  return wall.closed && pts.length >= 3 ? pts.length : Math.max(1, pts.length - 1);
+}
+
+export function getWallCurves(wall: WallElement): number[] {
+  const segCount = getWallSegmentCount(wall);
+  const curves: number[] = [];
+  for (let i = 0; i < segCount; i++) {
+    const raw = wall.curves?.[i];
+    curves.push(
+      typeof raw === 'number' && Number.isFinite(raw)
+        ? Math.max(-WALL_MAX_CURVE_OFFSET, Math.min(WALL_MAX_CURVE_OFFSET, raw))
+        : 0,
+    );
+  }
+  return curves;
+}
+
+export function getWallSegmentControlPoint(
+  p1: WallPoint,
+  p2: WallPoint,
+  curveOffset: number,
+): { cx: number; cy: number } {
+  const midX = (p1.x + p2.x) * 0.5;
+  const midY = (p1.y + p2.y) * 0.5;
+  if (!Number.isFinite(curveOffset) || Math.abs(curveOffset) < 0.01) {
+    return { cx: midX, cy: midY };
+  }
+  const dx = p2.x - p1.x;
+  const dy = p2.y - p1.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len;
+  const ny = dx / len;
+  return {
+    cx: midX + nx * curveOffset,
+    cy: midY + ny * curveOffset,
+  };
+}
+
+/**
+ * Returns the visual apex point of a quadratic Bezier segment at t = 0.5.
+ * Dragging this handle maps 1:1 with cursor movement via getWallCurveOffsetFromPoint.
+ */
+export function getWallSegmentApex(
+  p1: WallPoint,
+  p2: WallPoint,
+  curveOffset: number,
+): WallPoint {
+  const { cx, cy } = getWallSegmentControlPoint(p1, p2, curveOffset);
+  return {
+    x: 0.25 * p1.x + 0.5 * cx + 0.25 * p2.x,
+    y: 0.25 * p1.y + 0.5 * cy + 0.25 * p2.y,
+  };
+}
+
+export function getWallCurveOffsetFromPoint(
+  p1: WallPoint,
+  p2: WallPoint,
+  target: WallPoint,
+): number {
+  const dx = p2.x - p1.x;
+  const dy = p2.y - p1.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 1) return 0;
+  const midX = (p1.x + p2.x) * 0.5;
+  const midY = (p1.y + p2.y) * 0.5;
+  const nx = -dy / len;
+  const ny = dx / len;
+  const offset = 2 * ((target.x - midX) * nx + (target.y - midY) * ny);
+  return Math.max(-WALL_MAX_CURVE_OFFSET, Math.min(WALL_MAX_CURVE_OFFSET, Math.round(offset)));
+}
+
+export function syncWallLegacyEndpoints(wall: WallElement): WallElement {
+  const pts = getWallPoints(wall);
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  const curves = getWallCurves({ ...wall, points: pts });
+  return {
+    ...wall,
+    x1: Math.round(first.x),
+    y1: Math.round(first.y),
+    x2: Math.round(last.x),
+    y2: Math.round(last.y),
+    points: pts.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) })),
+    curves,
+  };
+}
+
+export function getWallSubSegments(
+  wall: WallElement,
+  stepsPerCurve = 12,
+): Array<{ x1: number; y1: number; x2: number; y2: number; elasticity: number }> {
+  const pts = getWallPoints(wall);
+  const curves = getWallCurves(wall);
+  const segCount = getWallSegmentCount(wall);
+  const out: Array<{ x1: number; y1: number; x2: number; y2: number; elasticity: number }> = [];
+
+  for (let i = 0; i < segCount; i++) {
+    const p1 = pts[i];
+    const p2 = pts[(i + 1) % pts.length];
+    const curve = curves[i] ?? 0;
+
+    if (Math.abs(curve) < 0.75) {
+      out.push({
+        x1: p1.x,
+        y1: p1.y,
+        x2: p2.x,
+        y2: p2.y,
+        elasticity: wall.elasticity,
+      });
+      continue;
+    }
+
+    const { cx, cy } = getWallSegmentControlPoint(p1, p2, curve);
+    let prevX = p1.x;
+    let prevY = p1.y;
+    const steps = Math.max(4, stepsPerCurve);
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps;
+      const omt = 1 - t;
+      const nx = omt * omt * p1.x + 2 * omt * t * cx + t * t * p2.x;
+      const ny = omt * omt * p1.y + 2 * omt * t * cy + t * t * p2.y;
+      out.push({
+        x1: prevX,
+        y1: prevY,
+        x2: nx,
+        y2: ny,
+        elasticity: wall.elasticity,
+      });
+      prevX = nx;
+      prevY = ny;
+    }
+  }
+
+  return out;
+}
+
+export function getWallSvgPath(wall: WallElement): string {
+  const pts = getWallPoints(wall);
+  if (pts.length < 2) return '';
+  const curves = getWallCurves(wall);
+  const segCount = getWallSegmentCount(wall);
+  let d = `M ${pts[0].x} ${pts[0].y}`;
+  for (let i = 0; i < segCount; i++) {
+    const p1 = pts[i];
+    const p2 = pts[(i + 1) % pts.length];
+    const curve = curves[i] ?? 0;
+    if (Math.abs(curve) < 0.75) {
+      d += ` L ${p2.x} ${p2.y}`;
+    } else {
+      const { cx, cy } = getWallSegmentControlPoint(p1, p2, curve);
+      d += ` Q ${cx} ${cy} ${p2.x} ${p2.y}`;
+    }
+  }
+  if (wall.closed && pts.length >= 3) {
+    d += ' Z';
+  }
+  return d;
 }
 
 export function normalizeTableData(raw: PinballTableData): PinballTableData {
@@ -1161,7 +1346,7 @@ export const INITIAL_SEED_TABLES: SeedTableDefinition[] = [
   {
     name: 'Atelier Mécanique',
     description:
-      'Table communautaire ouverte à tous : idéale pour s’entraîner aux rampes filaires, batteur haut et séquences (non éligible au bonus +3 crédits tant que non vérifiée).',
+      'Table communautaire ouverte à tous : idéale pour s’entraîner aux rampes filaires, batteur haut et séquences (non éligible au bonus +2 crédits tant que non vérifiée).',
     isOfficial: false,
     isAdminVerified: false,
     bonusThreshold: 0,
@@ -1242,6 +1427,26 @@ export function validateTableData(data: PinballTableData): string | null {
   for (const sc of data.scoops ?? []) {
     const err = checkActivation(sc.label || 'Trou Lock', sc.activation);
     if (err) return err;
+  }
+
+  for (const w of data.walls ?? []) {
+    if (w.points) {
+      if (!Array.isArray(w.points) || w.points.length < 2 || w.points.length > WALL_MAX_POINTS) {
+        return `Un mur doit contenir entre 2 et ${WALL_MAX_POINTS} points.`;
+      }
+      for (const p of w.points) {
+        if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) {
+          return 'Un point de mur contient des coordonnées invalides.';
+        }
+      }
+    }
+    if (w.curves) {
+      for (const c of w.curves) {
+        if (!Number.isFinite(c) || Math.abs(c) > 220) {
+          return 'La courbure d’un mur doit être comprise entre -220 et 220.';
+        }
+      }
+    }
   }
 
   return null;

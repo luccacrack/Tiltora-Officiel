@@ -4,6 +4,7 @@ import {
   getAllRuleTargetOptions,
   getBumperPolygonVertices,
   getRampControlPoint,
+  getWallSubSegments,
   normalizeTableData,
   type ElementActivationRule,
   type PinballRulesConfig,
@@ -356,13 +357,9 @@ function buildCabinetSegments(table: PinballTableData) {
   }
 
   for (const w of table.walls) {
-    segs.push({
-      x1: w.x1,
-      y1: w.y1,
-      x2: w.x2,
-      y2: w.y2,
-      elasticity: w.elasticity,
-    });
+    for (const seg of getWallSubSegments(w, 12)) {
+      segs.push(seg);
+    }
   }
 
   return segs;

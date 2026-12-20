@@ -419,7 +419,7 @@ export default function App() {
               setTestedSignature(null);
               if (bonusCleared) {
                 setCatalogNotice(
-                  `« ${saved.name} » a été mise à jour : le bonus +3 crédits et la validation Admin ont été réinitialisés.`,
+                  `« ${saved.name} » a été mise à jour : le bonus +2 crédits et la validation Admin ont été réinitialisés.`,
                 );
               } else if (editingTable) {
                 setCatalogNotice(`« ${saved.name} » a bien été mise à jour.`);

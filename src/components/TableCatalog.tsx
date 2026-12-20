@@ -10,10 +10,11 @@ import {
   PLAYFIELD_WIDTH,
   getBumperPolygonVertices,
   getRampControlPoint,
+  getWallSvgPath,
   resolveTableTheme,
   type PinballTableRecord,
 } from '../shared/tableTypes';
-import { getThemeVisualMeta } from '../game/themeArt';
+import { getThemeBackdropUrl, getThemeVisualMeta } from '../game/themeArt';
 import type { PlayerProfile } from '../types/app';
 
 interface TableCatalogProps {
@@ -35,6 +36,7 @@ function MiniPlayfieldPreview({ table }: { table: PinballTableRecord }) {
   const data = table.tableData;
   const resolvedTheme = resolveTableTheme(data.theme);
   const themeMeta = getThemeVisualMeta(resolvedTheme.id);
+  const backdropUrl = getThemeBackdropUrl(resolvedTheme.id);
   return (
     <svg
       viewBox={`0 0 ${PLAYFIELD_WIDTH} ${PLAYFIELD_HEIGHT}`}
@@ -44,6 +46,25 @@ function MiniPlayfieldPreview({ table }: { table: PinballTableRecord }) {
       }}
       aria-hidden="true"
     >
+      {backdropUrl && (
+        <>
+          <image
+            href={backdropUrl}
+            x="0"
+            y="0"
+            width={PLAYFIELD_WIDTH}
+            height={PLAYFIELD_HEIGHT}
+            preserveAspectRatio="xMidYMid slice"
+          />
+          <rect
+            x="0"
+            y="0"
+            width={PLAYFIELD_WIDTH}
+            height={PLAYFIELD_HEIGHT}
+            fill="rgba(4, 7, 15, 0.28)"
+          />
+        </>
+      )}
       <path
         d="M 20 640 L 20 220 A 220 220 0 0 1 460 220 L 460 750 M 416 200 L 416 640"
         fill="none"
@@ -86,15 +107,14 @@ function MiniPlayfieldPreview({ table }: { table: PinballTableRecord }) {
         />
       ))}
       {(data.walls ?? []).map((w) => (
-        <line
+        <path
           key={w.id}
-          x1={w.x1}
-          y1={w.y1}
-          x2={w.x2}
-          y2={w.y2}
+          d={getWallSvgPath(w)}
+          fill="none"
           stroke={resolvedTheme.railColor}
           strokeWidth="7"
           strokeLinecap="round"
+          strokeLinejoin="round"
         />
       ))}
       {(data.ramps ?? []).map((r) => {
@@ -286,7 +306,7 @@ export function TableCatalog({
             <div>
               <h1 className="text-2xl font-bold text-white tracking-tight">Catalogue des tables</h1>
               <p className="text-xs text-slate-400 mt-0.5">
-                1 crédit en Classé (+10 crédits/h, +3 bonus au palier) · Mode Libre gratuit à 0 crédit
+                1 crédit en Classé (+10 crédits/h, +2 bonus au palier · max 20) · Mode Libre gratuit à 0 crédit
               </p>
             </div>
             {profile && myTablesCount > 0 && (
@@ -430,7 +450,7 @@ export function TableCatalog({
                         <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400">
                           <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                           <span>
-                            Bonus +3 crédits dès {formatThresholdCompact(table.bonusThreshold)} pts
+                            Bonus +2 crédits dès {formatThresholdCompact(table.bonusThreshold)} pts
                           </span>
                         </p>
                       )}

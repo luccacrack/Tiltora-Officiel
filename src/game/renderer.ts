@@ -3,6 +3,11 @@ import {
   PLAYFIELD_WIDTH,
   getBumperPolygonVertices,
   getRampControlPoint,
+  getWallCurves,
+  getWallPoints,
+  getWallSegmentApex,
+  getWallSegmentControlPoint,
+  getWallSegmentCount,
   type ElementActivationRule,
   type PinballTableData,
 } from '../shared/tableTypes';
@@ -697,24 +702,81 @@ export function renderEditorPreview(
   }
   const w = table.walls.find((item) => item.id === selectedId);
   if (w) {
-    ctx.setLineDash([]);
-    ctx.fillStyle = '#38BDF8';
-    ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = 1.5;
-    for (const [hx, hy, lbl] of [
-      [w.x1, w.y1, 'A'],
-      [w.x2, w.y2, 'B'],
-    ] as const) {
+    const pts = getWallPoints(w);
+    const curves = getWallCurves(w);
+    const segCount = getWallSegmentCount(w);
+
+    // Tracé de sélection le long du mur courbé
+    ctx.strokeStyle = '#38BDF8';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 0; i < segCount; i++) {
+      const p1 = pts[i];
+      const p2 = pts[(i + 1) % pts.length];
+      const curve = curves[i] ?? 0;
+      if (Math.abs(curve) < 0.75) {
+        ctx.lineTo(p2.x, p2.y);
+      } else {
+        const { cx, cy } = getWallSegmentControlPoint(p1, p2, curve);
+        ctx.quadraticCurveTo(cx, cy, p2.x, p2.y);
+      }
+    }
+    if (w.closed && pts.length >= 3) {
+      ctx.closePath();
+    }
+    ctx.stroke();
+
+    // Poignées ambre en losange : courbure de chaque segment
+    for (let i = 0; i < segCount; i++) {
+      const p1 = pts[i];
+      const p2 = pts[(i + 1) % pts.length];
+      const curve = curves[i] ?? 0;
+      const apex = getWallSegmentApex(p1, p2, curve);
+      const midX = (p1.x + p2.x) * 0.5;
+      const midY = (p1.y + p2.y) * 0.5;
+
+      if (Math.abs(curve) >= 2) {
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(midX, midY);
+        ctx.lineTo(apex.x, apex.y);
+        ctx.stroke();
+      }
+
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#F59E0B';
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.arc(hx, hy, 7.5, 0, Math.PI * 2);
+      ctx.moveTo(apex.x, apex.y - 7);
+      ctx.lineTo(apex.x + 7, apex.y);
+      ctx.lineTo(apex.x, apex.y + 7);
+      ctx.lineTo(apex.x - 7, apex.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Poignées bleues circulaires : sommets du mur
+    ctx.setLineDash([]);
+    for (let i = 0; i < pts.length; i++) {
+      const pt = pts[i];
+      ctx.fillStyle = '#38BDF8';
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 7.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = '#0F172A';
-      ctx.font = '700 8px "JetBrains Mono", monospace';
+      ctx.font = '700 7.5px "JetBrains Mono", monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(lbl, hx, hy + 0.5);
-      ctx.fillStyle = '#38BDF8';
+      ctx.fillText(String(i + 1), pt.x, pt.y + 0.5);
     }
   }
   ctx.restore();

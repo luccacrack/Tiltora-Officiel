@@ -18,11 +18,21 @@ import {
   PLAYFIELD_HEIGHT,
   PLAYFIELD_WIDTH,
   TABLE_THEMES,
+  WALL_MAX_CURVE_OFFSET,
+  WALL_MAX_POINTS,
   createDefaultBaseTableData,
   createEmptyTableData,
   getAllRuleTargetOptions,
   getRampControlPoint,
+  getWallCurveOffsetFromPoint,
+  getWallCurves,
+  getWallPoints,
+  getWallSegmentApex,
+  getWallSegmentCount,
+  getWallSubSegments,
   normalizeTableData,
+  resolveThemeId,
+  syncWallLegacyEndpoints,
   validateTableData,
   type BumperShape,
   type ElementActivationRule,
@@ -32,9 +42,11 @@ import {
   type RuleTargetOption,
   type SequenceRewardType,
   type TableDifficulty,
+  type WallElement,
 } from '../shared/tableTypes';
 import { renderEditorPreview } from '../game/renderer';
 import { getThemeVisualMeta } from '../game/themeArt';
+import { onThemeBackdropLoaded } from '../game/themeModels';
 import { authFetch } from '../lib/supabase';
 import type { PlayerProfile } from '../types/app';
 
@@ -70,11 +82,12 @@ type EditorTool =
   | 'upperFlipper'
   | 'wall';
 
-type DragKind = 'element' | 'ramp-exit' | 'ramp-ctrl' | 'wall-p1' | 'wall-p2';
+type DragKind = 'element' | 'ramp-exit' | 'ramp-ctrl' | 'wall-pt' | 'wall-curve';
 
 interface DragSession {
   id: string;
   kind: DragKind;
+  index?: number;
 }
 
 type RightPanelTab = 'design' | 'rules';
@@ -325,6 +338,12 @@ export function TableEditor({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     renderEditorPreview(ctx, normalizedData, selectedId);
+    const themeId = resolveThemeId(normalizedData.theme.id);
+    return onThemeBackdropLoaded(themeId, () => {
+      const c = canvasRef.current;
+      const g = c?.getContext('2d');
+      if (g) renderEditorPreview(g, normalizedData, selectedId);
+    });
   }, [normalizedData, selectedId]);
 
   const updateTableData = useCallback(
@@ -445,11 +464,20 @@ export function TableEditor({
     }
     const w = normalizedData.walls.find((item) => item.id === selectedId);
     if (w) {
-      if (Math.hypot(x - w.x1, y - w.y1) <= 14) {
-        return { id: w.id, kind: 'wall-p1' };
+      const pts = getWallPoints(w);
+      // Vertices first so endpoints stay easy to grab
+      for (let i = 0; i < pts.length; i++) {
+        if (Math.hypot(x - pts[i].x, y - pts[i].y) <= 13) {
+          return { id: w.id, kind: 'wall-pt', index: i };
+        }
       }
-      if (Math.hypot(x - w.x2, y - w.y2) <= 14) {
-        return { id: w.id, kind: 'wall-p2' };
+      const curves = getWallCurves(w);
+      const segCount = getWallSegmentCount(w);
+      for (let i = 0; i < segCount; i++) {
+        const apex = getWallSegmentApex(pts[i], pts[(i + 1) % pts.length], curves[i] ?? 0);
+        if (Math.hypot(x - apex.x, y - apex.y) <= 13) {
+          return { id: w.id, kind: 'wall-curve', index: i };
+        }
       }
     }
     return null;
@@ -488,13 +516,15 @@ export function TableEditor({
       if (Math.hypot(x - cx, y - cy) <= 36) return s.id;
     }
     for (const w of normalizedData.walls) {
-      const dx = w.x2 - w.x1;
-      const dy = w.y2 - w.y1;
-      const lenSq = dx * dx + dy * dy || 1;
-      const t = Math.max(0, Math.min(1, ((x - w.x1) * dx + (y - w.y1) * dy) / lenSq));
-      const px = w.x1 + t * dx;
-      const py = w.y1 + t * dy;
-      if (Math.hypot(x - px, y - py) <= 16) return w.id;
+      for (const seg of getWallSubSegments(w, 10)) {
+        const dx = seg.x2 - seg.x1;
+        const dy = seg.y2 - seg.y1;
+        const lenSq = dx * dx + dy * dy || 1;
+        const t = Math.max(0, Math.min(1, ((x - seg.x1) * dx + (y - seg.y1) * dy) / lenSq));
+        const px = seg.x1 + t * dx;
+        const py = seg.y1 + t * dy;
+        if (Math.hypot(x - px, y - py) <= 15) return w.id;
+      }
     }
     return null;
   };
@@ -724,12 +754,23 @@ export function TableEditor({
 
     if (tool === 'wall') {
       const id = uid('w');
+      const newWall: WallElement = syncWallLegacyEndpoints({
+        id,
+        x1: x - 44,
+        y1: y,
+        x2: x + 44,
+        y2: y + 12,
+        points: [
+          { x: x - 44, y },
+          { x: x + 44, y: y + 12 },
+        ],
+        curves: [0],
+        closed: false,
+        elasticity: 0.72,
+      });
       updateTableData((prev) => ({
         ...prev,
-        walls: [
-          ...prev.walls,
-          { id, x1: x - 38, y1: y, x2: x + 38, y2: y + 14, elasticity: 0.72 },
-        ],
+        walls: [...prev.walls, newWall],
       }));
       setSelectedId(id);
       setTool('select');
@@ -764,18 +805,35 @@ export function TableEditor({
       return;
     }
 
-    if (dragSession.kind === 'wall-p1') {
+    if (dragSession.kind === 'wall-pt' && typeof dragSession.index === 'number') {
+      const ptIdx = dragSession.index;
       updateTableData((prev) => ({
         ...prev,
-        walls: prev.walls.map((w) => (w.id === dragSession.id ? { ...w, x1: x, y1: y } : w)),
+        walls: prev.walls.map((w) => {
+          if (w.id !== dragSession.id) return w;
+          const pts = getWallPoints(w);
+          if (ptIdx < 0 || ptIdx >= pts.length) return w;
+          pts[ptIdx] = { x, y };
+          return syncWallLegacyEndpoints({ ...w, points: pts, curves: getWallCurves(w) });
+        }),
       }));
       return;
     }
 
-    if (dragSession.kind === 'wall-p2') {
+    if (dragSession.kind === 'wall-curve' && typeof dragSession.index === 'number') {
+      const segIdx = dragSession.index;
       updateTableData((prev) => ({
         ...prev,
-        walls: prev.walls.map((w) => (w.id === dragSession.id ? { ...w, x2: x, y2: y } : w)),
+        walls: prev.walls.map((w) => {
+          if (w.id !== dragSession.id) return w;
+          const pts = getWallPoints(w);
+          const curves = getWallCurves(w);
+          if (segIdx < 0 || segIdx >= curves.length) return w;
+          const p1 = pts[segIdx];
+          const p2 = pts[(segIdx + 1) % pts.length];
+          curves[segIdx] = getWallCurveOffsetFromPoint(p1, p2, { x, y });
+          return syncWallLegacyEndpoints({ ...w, points: pts, curves });
+        }),
       }));
       return;
     }
@@ -819,11 +877,11 @@ export function TableEditor({
             }
           : s,
       ),
-      walls: prev.walls.map((w) =>
-        w.id === dragSession.id
-          ? { ...w, x1: w.x1 + dx, y1: w.y1 + dy, x2: w.x2 + dx, y2: w.y2 + dy }
-          : w,
-      ),
+      walls: prev.walls.map((w) => {
+        if (w.id !== dragSession.id) return w;
+        const shiftedPts = getWallPoints(w).map((p) => ({ x: p.x + dx, y: p.y + dy }));
+        return syncWallLegacyEndpoints({ ...w, points: shiftedPts, curves: getWallCurves(w) });
+      }),
     }));
   };
 
@@ -941,7 +999,7 @@ export function TableEditor({
       }
       setSuccessMsg(
         data.bonusCleared
-          ? 'Table mise à jour : le bonus Admin +3 crédits a été retiré suite à la modification.'
+          ? 'Table mise à jour : le bonus Admin +2 crédits a été retiré suite à la modification.'
           : editingTable
             ? 'Table publiée mise à jour avec succès.'
             : 'Table publiée dans la Communauté (en attente de validation Admin pour le bonus).',
@@ -1091,7 +1149,7 @@ export function TableEditor({
             {!editingTable.isOfficial &&
               (editingTable.isAdminVerified || editingTable.bonusThreshold > 0) && (
                 <p className="text-amber-300">
-                  Attention : cette table communautaire possède une validation Admin (+3 crédits). Enregistrer vos modifications supprimera ce bonus jusqu’à nouvelle validation.
+                  Attention : cette table communautaire possède une validation Admin (+2 crédits). Enregistrer vos modifications supprimera ce bonus jusqu’à nouvelle validation.
                 </p>
               )}
           </div>
@@ -2102,101 +2160,377 @@ export function TableEditor({
                   </div>
                 )}
 
-                {selectedWall && wallMetrics && (
-                  <div className="space-y-3 text-xs">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                      <div>
-                        <label className="block text-slate-300">
-                          Orientation ({wallMetrics.angleDeg}°)
-                        </label>
-                        <input
-                          type="range"
-                          min={-180}
-                          max={180}
-                          step={5}
-                          value={wallMetrics.angleDeg}
-                          onChange={(e) => {
-                            const rad = (Number(e.target.value) * Math.PI) / 180;
-                            const half = wallMetrics.length / 2;
-                            updateTableData((prev) => ({
-                              ...prev,
-                              walls: prev.walls.map((w) =>
-                                w.id === selectedWall.id
-                                  ? {
-                                      ...w,
-                                      x1: Math.round(wallMetrics.cx - Math.cos(rad) * half),
-                                      y1: Math.round(wallMetrics.cy - Math.sin(rad) * half),
-                                      x2: Math.round(wallMetrics.cx + Math.cos(rad) * half),
-                                      y2: Math.round(wallMetrics.cy + Math.sin(rad) * half),
-                                    }
-                                  : w,
-                              ),
-                            }));
-                          }}
-                          className="mt-2 w-full accent-amber-500"
-                        />
+                {selectedWall && wallMetrics && (() => {
+                  const pts = getWallPoints(selectedWall);
+                  const curves = getWallCurves(selectedWall);
+                  const segCount = getWallSegmentCount(selectedWall);
+                  const isSimpleLine = pts.length === 2 && !selectedWall.closed;
+
+                  const mutateWall = (fn: (w: WallElement) => WallElement) => {
+                    updateTableData((prev) => ({
+                      ...prev,
+                      walls: prev.walls.map((w) =>
+                        w.id === selectedWall.id ? syncWallLegacyEndpoints(fn(w)) : w,
+                      ),
+                    }));
+                  };
+
+                  const centerX = Math.round(pts.reduce((s, p) => s + p.x, 0) / pts.length);
+                  const centerY = Math.round(pts.reduce((s, p) => s + p.y, 0) / pts.length);
+                  const clampPt = (px: number, py: number) => ({
+                    x: Math.max(24, Math.min(410, Math.round(px))),
+                    y: Math.max(46, Math.min(660, Math.round(py))),
+                  });
+
+                  return (
+                    <div className="space-y-4 text-xs">
+                      {/* Préréglages de forme rapides */}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-slate-400">Forme :</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            mutateWall((w) => ({
+                              ...w,
+                              closed: false,
+                              points: [
+                                clampPt(centerX - 46, centerY),
+                                clampPt(centerX + 46, centerY),
+                              ],
+                              curves: [0],
+                            }))
+                          }
+                          className="px-2.5 py-1 rounded border border-slate-700 bg-slate-900 text-slate-200 hover:border-amber-400 hover:text-amber-200 transition-colors"
+                        >
+                          Droit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            mutateWall((w) => ({
+                              ...w,
+                              closed: false,
+                              points: [
+                                clampPt(centerX - 54, centerY + 14),
+                                clampPt(centerX + 54, centerY + 14),
+                              ],
+                              curves: [-68],
+                            }))
+                          }
+                          className="px-2.5 py-1 rounded border border-slate-700 bg-slate-900 text-slate-200 hover:border-amber-400 hover:text-amber-200 transition-colors"
+                        >
+                          Arc
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            mutateWall((w) => ({
+                              ...w,
+                              closed: false,
+                              points: [
+                                clampPt(centerX - 46, centerY - 26),
+                                clampPt(centerX - 46, centerY + 22),
+                                clampPt(centerX + 46, centerY + 22),
+                                clampPt(centerX + 46, centerY - 26),
+                              ],
+                              curves: [0, 42, 0],
+                            }))
+                          }
+                          className="px-2.5 py-1 rounded border border-slate-700 bg-slate-900 text-slate-200 hover:border-amber-400 hover:text-amber-200 transition-colors"
+                        >
+                          En U
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            mutateWall((w) => ({
+                              ...w,
+                              closed: true,
+                              points: [
+                                clampPt(centerX, centerY - 28),
+                                clampPt(centerX + 34, centerY),
+                                clampPt(centerX, centerY + 28),
+                                clampPt(centerX - 34, centerY),
+                              ],
+                              curves: [28, 28, 28, 28],
+                            }))
+                          }
+                          className="px-2.5 py-1 rounded border border-slate-700 bg-slate-900 text-slate-200 hover:border-amber-400 hover:text-amber-200 transition-colors"
+                        >
+                          Îlot rond
+                        </button>
                       </div>
 
-                      <div>
-                        <label className="block text-slate-300">
-                          Longueur ({wallMetrics.length}px)
-                        </label>
-                        <input
-                          type="range"
-                          min={20}
-                          max={180}
-                          step={4}
-                          value={wallMetrics.length}
-                          onChange={(e) => {
-                            const rad = (wallMetrics.angleDeg * Math.PI) / 180;
-                            const half = Number(e.target.value) / 2;
-                            updateTableData((prev) => ({
-                              ...prev,
-                              walls: prev.walls.map((w) =>
-                                w.id === selectedWall.id
-                                  ? {
-                                      ...w,
-                                      x1: Math.round(wallMetrics.cx - Math.cos(rad) * half),
-                                      y1: Math.round(wallMetrics.cy - Math.sin(rad) * half),
-                                      x2: Math.round(wallMetrics.cx + Math.cos(rad) * half),
-                                      y2: Math.round(wallMetrics.cy + Math.sin(rad) * half),
-                                    }
-                                  : w,
-                              ),
-                            }));
-                          }}
-                          className="mt-2 w-full accent-amber-500"
-                        />
+                      {/* Actions principales : ajouter point / fermer / aplatir */}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={pts.length >= WALL_MAX_POINTS}
+                          onClick={() =>
+                            mutateWall((w) => {
+                              const curPts = getWallPoints(w);
+                              const curCurves = getWallCurves(w);
+                              if (curPts.length >= WALL_MAX_POINTS) return w;
+                              const last = curPts[curPts.length - 1];
+                              const prev = curPts[curPts.length - 2] ?? last;
+                              const dx = last.x - prev.x;
+                              const dy = last.y - prev.y;
+                              const len = Math.hypot(dx, dy) || 1;
+                              const nextPt = clampPt(
+                                last.x + (dx / len) * 44,
+                                last.y + (dy / len) * 44,
+                              );
+                              return {
+                                ...w,
+                                points: [...curPts, nextPt],
+                                curves: [...curCurves, 0],
+                              };
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-sky-500/50 bg-sky-950/60 text-sky-200 hover:bg-sky-900/60 disabled:opacity-40 transition-colors"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Ajouter un point ({pts.length}/{WALL_MAX_POINTS})</span>
+                        </button>
+
+                        {pts.length >= 3 && (
+                          <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-slate-700 bg-slate-900 text-slate-200 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(selectedWall.closed)}
+                              onChange={(e) =>
+                                mutateWall((w) => {
+                                  const nextClosed = e.target.checked;
+                                  const curCurves = getWallCurves(w);
+                                  const nextCurves = nextClosed
+                                    ? [...curCurves, 0].slice(0, getWallPoints(w).length)
+                                    : curCurves.slice(0, Math.max(1, getWallPoints(w).length - 1));
+                                  return { ...w, closed: nextClosed, curves: nextCurves };
+                                })
+                              }
+                              className="w-3.5 h-3.5 accent-amber-500 rounded"
+                            />
+                            <span>Fermer la forme</span>
+                          </label>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            mutateWall((w) => ({
+                              ...w,
+                              curves: new Array(getWallSegmentCount(w)).fill(0),
+                            }))
+                          }
+                          className="px-2.5 py-1 rounded border border-slate-700 bg-slate-900 text-slate-300 hover:text-white transition-colors"
+                        >
+                          Aplatir courbes
+                        </button>
                       </div>
 
-                      <div>
-                        <label className="block text-slate-300">
-                          Élasticité ({selectedWall.elasticity.toFixed(2)})
-                        </label>
-                        <input
-                          type="range"
-                          min={0.35}
-                          max={0.95}
-                          step={0.05}
-                          value={selectedWall.elasticity}
-                          onChange={(e) => {
-                            const el = Number(e.target.value);
-                            updateTableData((prev) => ({
-                              ...prev,
-                              walls: prev.walls.map((w) =>
-                                w.id === selectedWall.id ? { ...w, elasticity: el } : w,
-                              ),
-                            }));
-                          }}
-                          className="mt-2 w-full accent-amber-500"
-                        />
+                      {/* Sliders de base */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        {isSimpleLine && (
+                          <>
+                            <div>
+                              <label className="block text-slate-300">
+                                Orientation ({wallMetrics.angleDeg}°)
+                              </label>
+                              <input
+                                type="range"
+                                min={-180}
+                                max={180}
+                                step={5}
+                                value={wallMetrics.angleDeg}
+                                onChange={(e) => {
+                                  const rad = (Number(e.target.value) * Math.PI) / 180;
+                                  const half = wallMetrics.length / 2;
+                                  mutateWall((w) => ({
+                                    ...w,
+                                    points: [
+                                      {
+                                        x: Math.round(wallMetrics.cx - Math.cos(rad) * half),
+                                        y: Math.round(wallMetrics.cy - Math.sin(rad) * half),
+                                      },
+                                      {
+                                        x: Math.round(wallMetrics.cx + Math.cos(rad) * half),
+                                        y: Math.round(wallMetrics.cy + Math.sin(rad) * half),
+                                      },
+                                    ],
+                                  }));
+                                }}
+                                className="mt-2 w-full accent-amber-500"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-slate-300">
+                                Longueur ({wallMetrics.length}px)
+                              </label>
+                              <input
+                                type="range"
+                                min={20}
+                                max={220}
+                                step={4}
+                                value={wallMetrics.length}
+                                onChange={(e) => {
+                                  const rad = (wallMetrics.angleDeg * Math.PI) / 180;
+                                  const half = Number(e.target.value) / 2;
+                                  mutateWall((w) => ({
+                                    ...w,
+                                    points: [
+                                      {
+                                        x: Math.round(wallMetrics.cx - Math.cos(rad) * half),
+                                        y: Math.round(wallMetrics.cy - Math.sin(rad) * half),
+                                      },
+                                      {
+                                        x: Math.round(wallMetrics.cx + Math.cos(rad) * half),
+                                        y: Math.round(wallMetrics.cy + Math.sin(rad) * half),
+                                      },
+                                    ],
+                                  }));
+                                }}
+                                className="mt-2 w-full accent-amber-500"
+                              />
+                            </div>
+                          </>
+                        )}
+
+                        <div>
+                          <label className="block text-slate-300">
+                            Élasticité ({selectedWall.elasticity.toFixed(2)})
+                          </label>
+                          <input
+                            type="range"
+                            min={0.35}
+                            max={0.95}
+                            step={0.05}
+                            value={selectedWall.elasticity}
+                            onChange={(e) => {
+                              const el = Number(e.target.value);
+                              mutateWall((w) => ({ ...w, elasticity: el }));
+                            }}
+                            className="mt-2 w-full accent-amber-500"
+                          />
+                        </div>
                       </div>
+
+                      {/* Courbure par segment */}
+                      <div className="space-y-2 border-t border-slate-800/80 pt-3">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-300">
+                          Courbure des segments
+                        </p>
+                        <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
+                          {Array.from({ length: segCount }).map((_, idx) => {
+                            const p1 = pts[idx];
+                            const p2Idx = (idx + 1) % pts.length;
+                            const p2 = pts[p2Idx];
+                            const curveVal = curves[idx] ?? 0;
+                            return (
+                              <div
+                                key={idx}
+                                className="flex items-center gap-2 rounded border border-slate-800 bg-slate-900/70 px-2.5 py-1.5"
+                              >
+                                <span className="w-16 shrink-0 font-mono-num text-[11px] text-slate-300">
+                                  P{idx + 1} → P{p2Idx + 1}
+                                </span>
+                                <input
+                                  type="range"
+                                  min={-WALL_MAX_CURVE_OFFSET}
+                                  max={WALL_MAX_CURVE_OFFSET}
+                                  step={2}
+                                  value={curveVal}
+                                  onChange={(e) => {
+                                    const nextC = Number(e.target.value);
+                                    mutateWall((w) => {
+                                      const nextCurves = getWallCurves(w);
+                                      nextCurves[idx] = nextC;
+                                      return { ...w, curves: nextCurves };
+                                    });
+                                  }}
+                                  className="flex-1 accent-amber-500"
+                                />
+                                <span className="w-10 shrink-0 text-right font-mono-num text-[11px] text-amber-300">
+                                  {curveVal > 0 ? `+${curveVal}` : curveVal}
+                                </span>
+                                {pts.length < WALL_MAX_POINTS && (
+                                  <button
+                                    type="button"
+                                    title={`Insérer un point entre P${idx + 1} et P${p2Idx + 1}`}
+                                    onClick={() =>
+                                      mutateWall((w) => {
+                                        const curPts = getWallPoints(w);
+                                        const curCurves = getWallCurves(w);
+                                        const mid = getWallSegmentApex(p1, p2, curveVal);
+                                        const nextPts = [...curPts];
+                                        nextPts.splice(idx + 1, 0, clampPt(mid.x, mid.y));
+                                        const nextCurves = [...curCurves];
+                                        nextCurves.splice(idx, 1, Math.round(curveVal * 0.25), Math.round(curveVal * 0.25));
+                                        return { ...w, points: nextPts, curves: nextCurves };
+                                      })
+                                    }
+                                    className="px-1.5 py-0.5 rounded border border-sky-500/40 text-sky-300 hover:bg-sky-950/70 transition-colors"
+                                  >
+                                    +Pt
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Gestion des sommets */}
+                      {pts.length > 2 && (
+                        <div className="space-y-1.5 border-t border-slate-800/80 pt-3">
+                          <p className="text-[11px] font-semibold uppercase tracking-wide text-sky-300">
+                            Points ({pts.length})
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {pts.map((pt, idx) => (
+                              <span
+                                key={idx}
+                                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono-num text-[11px] text-slate-300"
+                              >
+                                <span className="text-sky-300 font-semibold">P{idx + 1}</span>
+                                <span>
+                                  ({Math.round(pt.x)},{Math.round(pt.y)})
+                                </span>
+                                <button
+                                  type="button"
+                                  title={`Supprimer P${idx + 1}`}
+                                  onClick={() =>
+                                    mutateWall((w) => {
+                                      const curPts = getWallPoints(w);
+                                      if (curPts.length <= 2) return w;
+                                      const nextPts = curPts.filter((_, i) => i !== idx);
+                                      const nextClosed = nextPts.length >= 3 ? w.closed : false;
+                                      const curCurves = getWallCurves(w);
+                                      const nextCurves = curCurves.filter((_, i) => i !== Math.min(idx, curCurves.length - 1));
+                                      return {
+                                        ...w,
+                                        points: nextPts,
+                                        closed: nextClosed,
+                                        curves: nextCurves,
+                                      };
+                                    })
+                                  }
+                                  className="text-rose-400 hover:text-rose-300 ml-0.5"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      <p className="text-slate-400">
+                        Astuce : déplacez les points bleus (1, 2, 3...) pour sculpter la forme, et tirez les losanges ambre pour courber chaque segment directement sur le plateau.
+                      </p>
                     </div>
-                    <p className="text-slate-400">
-                      Astuce : tirez les poignées bleues A et B sur le plateau pour tourner ou étirer le mur librement.
-                    </p>
-                  </div>
-                )}
+                  );
+                })()}
               </div>
 
               {/* Réglages généraux du plateau */}
