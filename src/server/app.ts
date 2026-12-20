@@ -216,7 +216,9 @@ export function createApiApp(): express.Express {
       const uid = req.user!.uid;
       const email = req.user!.email ?? '';
       const emailVerified = Boolean(req.user!.emailVerified);
-      const result = await openBallCrateForPlayer(uid, email, { emailVerified });
+      const rawBoxId =
+        typeof req.body?.boxId === 'string' ? req.body.boxId.trim() : undefined;
+      const result = await openBallCrateForPlayer(uid, email, rawBoxId, { emailVerified });
       res.json(result);
     } catch (error) {
       sendError(res, error);

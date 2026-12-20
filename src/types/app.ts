@@ -1,4 +1,4 @@
-import type { BallSkinId } from '../shared/ballSkins';
+import type { BallBoxId, BallSkinId } from '../shared/ballSkins';
 import type { RunMode } from '../shared/credits';
 import type { PinballTableRecord } from '../shared/tableTypes';
 
@@ -54,6 +54,7 @@ export interface RunFinishResponse {
 }
 
 export interface OpenBoxResponse {
+  boxId: BallBoxId;
   skinId: BallSkinId;
   alreadyOwned: boolean;
   credits: number;

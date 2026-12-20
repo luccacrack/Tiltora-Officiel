@@ -488,6 +488,13 @@ export function renderPinballFrame(
 
   // 16. Billes stylisées (cosmétique uniquement, aucune incidence sur la physique)
   const activeBallSkin = getBallSkinById(ballSkinId);
+  let bumperFlashMax = 0;
+  for (const bRt of sim.bumpers) {
+    if (bRt.flash > bumperFlashMax) bumperFlashMax = bRt.flash;
+  }
+  const flippersActive =
+    sim.leftFlipperAngle < -0.15 || sim.rightFlipperAngle > 0.15;
+
   for (const ball of sim.balls) {
     const elevated = Boolean(ball.rampTraversal);
     const drawRadius = elevated ? ball.radius * 1.18 : ball.radius;
@@ -510,9 +517,12 @@ export function renderPinballFrame(
             ? `${theme.accentColor}58`
             : `${activeBallSkin.accentColor}66`,
       );
+      if (activeBallSkin.id === 'neon-overdrive') {
+        trailGrad.addColorStop(0.5, 'rgba(34, 211, 238, 0.42)');
+      }
       trailGrad.addColorStop(1, 'transparent');
       ctx.strokeStyle = trailGrad;
-      ctx.lineWidth = drawRadius * 1.45;
+      ctx.lineWidth = drawRadius * (activeBallSkin.id === 'neon-overdrive' && sim.comboCount >= 2 ? 1.85 : 1.45);
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(ball.x, ball.y);
@@ -536,6 +546,16 @@ export function renderPinballFrame(
       activeBallSkin.id,
       sim.multiballActive,
       theme.railColor,
+      isEditor
+        ? undefined
+        : {
+            elapsedSeconds: sim.elapsedSeconds,
+            speed,
+            comboCount: sim.comboCount,
+            bumperFlashMax,
+            flippersActive,
+            multiballActive: sim.multiballActive,
+          },
     );
   }
 

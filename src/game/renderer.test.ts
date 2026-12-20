@@ -100,7 +100,7 @@ test('renderPinballFrame and renderEditorPreview render every placeable element 
   }
 });
 
-test('renderPinballFrame renders all 11 cosmetic ball skins with finite coordinates', () => {
+test('renderPinballFrame renders all 24 cosmetic ball skins with finite coordinates', () => {
   const table = createDefaultBaseTableData(0);
   const sim = createPinballSimulation(table);
   sim.balls[0].inShooterLane = false;
@@ -108,6 +108,9 @@ test('renderPinballFrame renders all 11 cosmetic ball skins with finite coordina
   sim.balls[0].y = 420;
   sim.balls[0].vx = 380;
   sim.balls[0].vy = -210;
+  sim.bumpers[0].flash = 0.85;
+  sim.comboCount = 3;
+  sim.leftFlipperAngle = -0.35;
 
   for (const skin of BALL_SKINS) {
     const ctx = createSpyCanvasContext();

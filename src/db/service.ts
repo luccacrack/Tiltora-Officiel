@@ -3,11 +3,14 @@ import { and, asc, desc, eq, gte, ne, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import { gameRuns, pinballTables, players, tableScores } from './schema.ts';
 import {
-  BOX_COST_CREDITS,
+  DEFAULT_BALL_BOX_ID,
+  getBallBoxById,
+  isValidBallBoxId,
   isValidBallSkinId,
   normalizeUnlockedSkins,
   resolveEquippedBallSkin,
   rollCrateSkin,
+  type BallBoxId,
   type BallSkinId,
 } from '../shared/ballSkins.ts';
 import {
@@ -1057,8 +1060,10 @@ export async function adminUpdateTableSettings(
 export async function openBallCrateForPlayer(
   uid: string,
   email: string,
+  rawBoxId?: string,
   opts?: { emailVerified?: boolean },
 ): Promise<{
+  boxId: BallBoxId;
   skinId: BallSkinId;
   alreadyOwned: boolean;
   credits: number;
@@ -1066,28 +1071,38 @@ export async function openBallCrateForPlayer(
   equippedBallSkin: BallSkinId;
 }> {
   try {
+    const boxId: BallBoxId =
+      rawBoxId === undefined || rawBoxId === ''
+        ? DEFAULT_BALL_BOX_ID
+        : isValidBallBoxId(rawBoxId)
+          ? rawBoxId
+          : (() => {
+              throw new AppServiceError(400, 'INVALID_BOX', 'Boîte de skins introuvable.');
+            })();
+    const box = getBallBoxById(boxId);
+
     await syncPlayerAndCredits(uid, email, opts);
 
     return await db.transaction(async (tx) => {
       const [debitedPlayer] = await tx
         .update(players)
         .set({
-          credits: sql`${players.credits} - ${BOX_COST_CREDITS}`,
+          credits: sql`${players.credits} - ${box.costCredits}`,
         })
-        .where(and(eq(players.uid, uid), gte(players.credits, BOX_COST_CREDITS)))
+        .where(and(eq(players.uid, uid), gte(players.credits, box.costCredits)))
         .returning();
 
       if (!debitedPlayer) {
         throw new AppServiceError(
           402,
           'INSUFFICIENT_CREDITS',
-          `Il vous faut ${BOX_COST_CREDITS} crédits pour ouvrir une boîte.`,
+          `Il vous faut ${box.costCredits} crédits pour ouvrir la ${box.name}.`,
         );
       }
 
       // Tirage pondéré serveur (0 <= r < 1) via RNG cryptographique
       const rollFraction = randomInt(0, 1_000_000) / 1_000_000;
-      const rolledSkin = rollCrateSkin(rollFraction);
+      const rolledSkin = rollCrateSkin(boxId, rollFraction);
 
       const currentUnlocked = normalizeUnlockedSkins(debitedPlayer.unlockedBallSkins);
       const alreadyOwned = currentUnlocked.includes(rolledSkin.id);
@@ -1103,6 +1118,7 @@ export async function openBallCrateForPlayer(
       }
 
       return {
+        boxId,
         skinId: rolledSkin.id,
         alreadyOwned,
         credits: debitedPlayer.credits,
