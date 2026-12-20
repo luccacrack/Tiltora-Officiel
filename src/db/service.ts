@@ -118,6 +118,48 @@ async function ensureSchemaTables(): Promise<void> {
   `);
 }
 
+async function ensurePlayerBallSkinColumns(): Promise<void> {
+  // Vérifie d'abord la présence des colonnes additives pour éviter un ALTER inutile
+  // (et ne jamais bloquer le démarrage si le rôle SQL runtime n'est pas propriétaire de la table).
+  const check = await db.execute(sql`
+    SELECT column_name
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'players'
+      AND column_name IN ('unlocked_ball_skins', 'equipped_ball_skin');
+  `);
+  const rows = check.rows;
+  const existingCols = new Set(rows.map((r) => String(r['column_name'] ?? '')));
+  const needsUnlocked = !existingCols.has('unlocked_ball_skins');
+  const needsEquipped = !existingCols.has('equipped_ball_skin');
+  if (!needsUnlocked && !needsEquipped) return;
+
+  try {
+    if (needsUnlocked) {
+      await db.execute(sql`
+        ALTER TABLE players
+        ADD COLUMN IF NOT EXISTS unlocked_ball_skins JSONB NOT NULL DEFAULT '["classic"]'::jsonb;
+      `);
+    }
+    if (needsEquipped) {
+      await db.execute(sql`
+        ALTER TABLE players
+        ADD COLUMN IF NOT EXISTS equipped_ball_skin TEXT NOT NULL DEFAULT 'classic';
+      `);
+    }
+  } catch (err) {
+    const pgCode =
+      typeof err === 'object' && err !== null && 'cause' in err
+        ? (err.cause as { code?: string } | undefined)?.code
+        : undefined;
+    if (pgCode === '42501') {
+      console.warn('Skipping runtime ALTER TABLE players (insufficient privileges). Run schema migration.');
+      return;
+    }
+    throw err;
+  }
+}
+
 export async function ensureSeeded(): Promise<void> {
   if (seedPromise) return seedPromise;
   seedPromise = (async () => {
@@ -134,6 +176,10 @@ export async function ensureSeeded(): Promise<void> {
         await ensureSchemaTables();
         existing = await db.select({ id: pinballTables.id }).from(pinballTables).limit(1);
       }
+
+      // Toujours vérifier les colonnes additives sur `players` même si les tables existent déjà
+      await ensurePlayerBallSkinColumns();
+
       if (existing.length > 0) {
         // Met à jour la géométrie des tables officielles initiales sans toucher aux scores ni aux tables custom
         for (const seed of INITIAL_SEED_TABLES) {
