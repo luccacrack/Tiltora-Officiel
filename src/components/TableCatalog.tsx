@@ -306,7 +306,7 @@ export function TableCatalog({
             <div>
               <h1 className="text-2xl font-bold text-white tracking-tight">Catalogue des tables</h1>
               <p className="text-xs text-slate-400 mt-0.5">
-                1 crédit en Classé (+10 crédits/h, +2 bonus au palier · max 20) · Mode Libre gratuit à 0 crédit
+                1 crédit en Classé (+10 crédits/h, +2 bonus au palier · max 50) · Mode Libre gratuit à 0 crédit
               </p>
             </div>
             {profile && myTablesCount > 0 && (

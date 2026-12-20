@@ -1,4 +1,4 @@
-export const MAX_CREDITS = 20;
+export const MAX_CREDITS = 50;
 export const CREDITS_PER_HOUR = 10;
 export const HOUR_MS = 60 * 60 * 1000;
 export const GAME_COST_CREDITS = 1;
@@ -103,7 +103,7 @@ export interface BonusCreditsResult {
 }
 
 /**
- * Applique la récompense bonus (+2 crédits) en respectant strictement le plafond MAX_CREDITS (20).
+ * Applique la récompense bonus (+2 crédits) en respectant strictement le plafond MAX_CREDITS (50).
  */
 export function applyBonusCredits(
   currentCredits: number,

@@ -1,3 +1,4 @@
+import { getBallSkinById, type BallSkinId } from '../shared/ballSkins';
 import {
   PLAYFIELD_HEIGHT,
   PLAYFIELD_WIDTH,
@@ -16,6 +17,7 @@ import {
   getActiveGoalHighlights,
   type PinballSimulation,
 } from './physics';
+import { drawStyledPinball } from './ballSkinRenderer';
 import {
   drawThemedApronAndOutlanes,
   drawThemedBumper,
@@ -141,6 +143,7 @@ export function renderPinballFrame(
   ctx: CanvasRenderingContext2D,
   sim: PinballSimulation,
   isEditor = false,
+  ballSkinId: BallSkinId = 'classic',
 ): void {
   const { table } = sim;
   const { theme } = table;
@@ -483,7 +486,8 @@ export function renderPinballFrame(
     ctx.restore();
   }
 
-  // 16. Billes acier chromé 3D (avec ombre dynamique d'élévation & reflet du thème)
+  // 16. Billes stylisées (cosmétique uniquement, aucune incidence sur la physique)
+  const activeBallSkin = getBallSkinById(ballSkinId);
   for (const ball of sim.balls) {
     const elevated = Boolean(ball.rampTraversal);
     const drawRadius = elevated ? ball.radius * 1.18 : ball.radius;
@@ -500,7 +504,11 @@ export function renderPinballFrame(
       const trailGrad = ctx.createLinearGradient(ball.x, ball.y, tx, ty);
       trailGrad.addColorStop(
         0,
-        sim.multiballActive ? 'rgba(253, 224, 71, 0.42)' : `${theme.accentColor}58`,
+        sim.multiballActive
+          ? 'rgba(253, 224, 71, 0.42)'
+          : activeBallSkin.id === 'classic'
+            ? `${theme.accentColor}58`
+            : `${activeBallSkin.accentColor}66`,
       );
       trailGrad.addColorStop(1, 'transparent');
       ctx.strokeStyle = trailGrad;
@@ -516,30 +524,19 @@ export function renderPinballFrame(
     ctx.beginPath();
     ctx.arc(ball.x + shadowOffset * 0.72, ball.y + shadowOffset, drawRadius, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
 
-    const ballGrad = ctx.createRadialGradient(
-      ball.x - drawRadius * 0.34,
-      ball.y - drawRadius * 0.34,
-      1.2,
+    const rollAngle = isEditor ? 0 : (ball.x + ball.y) / Math.max(8, ball.radius * 1.35);
+    drawStyledPinball(
+      ctx,
       ball.x,
       ball.y,
       drawRadius,
+      rollAngle,
+      activeBallSkin.id,
+      sim.multiballActive,
+      theme.railColor,
     );
-    ballGrad.addColorStop(0, '#FFFFFF');
-    ballGrad.addColorStop(0.28, sim.multiballActive ? '#FEF08A' : '#F8FAFC');
-    ballGrad.addColorStop(0.68, sim.multiballActive ? '#F59E0B' : '#94A3B8');
-    ballGrad.addColorStop(1, sim.multiballActive ? '#92400E' : '#334155');
-    ctx.fillStyle = ballGrad;
-    ctx.beginPath();
-    ctx.arc(ball.x, ball.y, drawRadius, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = `${theme.railColor}66`;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(ball.x, ball.y, drawRadius - 0.8, 0.4, 2.2);
-    ctx.stroke();
-    ctx.restore();
   }
 
   // 17. Textes flottants

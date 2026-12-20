@@ -34,9 +34,10 @@ test('regen respects MAX_CREDITS cap even after many days away', () => {
 });
 
 test('regen does not grant credits when already at or above cap', () => {
+  assert.equal(MAX_CREDITS, 50);
   const start = 1_000_000_000;
-  const res = calculateCreditRegen(22, start, start + 2 * HOUR_MS);
-  assert.equal(res.credits, 22);
+  const res = calculateCreditRegen(52, start, start + 2 * HOUR_MS);
+  assert.equal(res.credits, 52);
   assert.equal(res.added, 0);
   assert.equal(res.lastCreditRegenMs, start + 2 * HOUR_MS);
 });
@@ -144,11 +145,11 @@ test('editing a community table clears admin verification and bonus threshold', 
   });
 });
 
-test('applyBonusCredits awards +2 and strictly enforces MAX_CREDITS (20) cap', () => {
-  assert.deepEqual(applyBonusCredits(10), { credits: 12, added: 2 });
-  assert.deepEqual(applyBonusCredits(18), { credits: 20, added: 2 });
-  assert.deepEqual(applyBonusCredits(19), { credits: 20, added: 1 });
-  assert.deepEqual(applyBonusCredits(20), { credits: 20, added: 0 });
-  assert.deepEqual(applyBonusCredits(22), { credits: 20, added: 0 });
+test('applyBonusCredits awards +2 and strictly enforces MAX_CREDITS (50) cap', () => {
+  assert.deepEqual(applyBonusCredits(40), { credits: 42, added: 2 });
+  assert.deepEqual(applyBonusCredits(48), { credits: 50, added: 2 });
+  assert.deepEqual(applyBonusCredits(49), { credits: 50, added: 1 });
+  assert.deepEqual(applyBonusCredits(50), { credits: 50, added: 0 });
+  assert.deepEqual(applyBonusCredits(52), { credits: 50, added: 0 });
 });
 

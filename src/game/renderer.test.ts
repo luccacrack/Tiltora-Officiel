@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { BALL_SKINS } from '../shared/ballSkins';
 import {
   TABLE_THEMES,
   createDefaultBaseTableData,
@@ -96,5 +97,21 @@ test('renderPinballFrame and renderEditorPreview render every placeable element 
     const editorCtx = createSpyCanvasContext();
     renderEditorPreview(editorCtx, table, themeIdx % 2 === 0 ? table.ramps![0].id : curvedWallId);
     assert.ok(editorCtx.ops.length > 150, `Expected editor preview draw calls for theme ${table.theme.id}`);
+  }
+});
+
+test('renderPinballFrame renders all 11 cosmetic ball skins with finite coordinates', () => {
+  const table = createDefaultBaseTableData(0);
+  const sim = createPinballSimulation(table);
+  sim.balls[0].inShooterLane = false;
+  sim.balls[0].x = 220;
+  sim.balls[0].y = 420;
+  sim.balls[0].vx = 380;
+  sim.balls[0].vy = -210;
+
+  for (const skin of BALL_SKINS) {
+    const ctx = createSpyCanvasContext();
+    renderPinballFrame(ctx, sim, false, skin.id);
+    assert.ok(ctx.ops.length > 150, `Expected draw calls for ball skin ${skin.id}`);
   }
 });

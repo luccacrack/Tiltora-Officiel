@@ -1,6 +1,15 @@
+import { randomInt } from 'node:crypto';
 import { and, asc, desc, eq, gte, ne, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import { gameRuns, pinballTables, players, tableScores } from './schema.ts';
+import {
+  BOX_COST_CREDITS,
+  isValidBallSkinId,
+  normalizeUnlockedSkins,
+  resolveEquippedBallSkin,
+  rollCrateSkin,
+  type BallSkinId,
+} from '../shared/ballSkins.ts';
 import {
   BONUS_CREDITS_REWARD,
   GAME_COST_CREDITS,
@@ -46,8 +55,20 @@ async function ensureSchemaTables(): Promise<void> {
       last_credit_regen TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       total_best_score BIGINT NOT NULL DEFAULT 0,
       games_played INTEGER NOT NULL DEFAULT 0,
+      unlocked_ball_skins JSONB NOT NULL DEFAULT '["classic"]'::jsonb,
+      equipped_ball_skin TEXT NOT NULL DEFAULT 'classic',
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+  `);
+
+  // Migration additive sans perte de données pour les joueurs existants
+  await db.execute(sql`
+    ALTER TABLE players
+    ADD COLUMN IF NOT EXISTS unlocked_ball_skins JSONB NOT NULL DEFAULT '["classic"]'::jsonb;
+  `);
+  await db.execute(sql`
+    ALTER TABLE players
+    ADD COLUMN IF NOT EXISTS equipped_ball_skin TEXT NOT NULL DEFAULT 'classic';
   `);
 
   await db.execute(sql`
@@ -353,6 +374,11 @@ export async function syncPlayerAndCredits(
       creditsAddedOnSync: regen.added,
       totalBestScore: player.totalBestScore,
       gamesPlayed: player.gamesPlayed,
+      unlockedBallSkins: normalizeUnlockedSkins(player.unlockedBallSkins),
+      equippedBallSkin: resolveEquippedBallSkin(
+        player.equippedBallSkin,
+        normalizeUnlockedSkins(player.unlockedBallSkins),
+      ),
     };
   } catch (error) {
     if (error instanceof AppServiceError) throw error;
@@ -979,5 +1005,108 @@ export async function adminUpdateTableSettings(
     if (error instanceof AppServiceError) throw error;
     console.error('adminUpdateTableSettings failed:', error);
     throw new Error('Impossible de modifier les paramètres de la table.', { cause: error });
+  }
+}
+
+export async function openBallCrateForPlayer(
+  uid: string,
+  email: string,
+  opts?: { emailVerified?: boolean },
+): Promise<{
+  skinId: BallSkinId;
+  alreadyOwned: boolean;
+  credits: number;
+  unlockedBallSkins: BallSkinId[];
+  equippedBallSkin: BallSkinId;
+}> {
+  try {
+    await syncPlayerAndCredits(uid, email, opts);
+
+    return await db.transaction(async (tx) => {
+      const [debitedPlayer] = await tx
+        .update(players)
+        .set({
+          credits: sql`${players.credits} - ${BOX_COST_CREDITS}`,
+        })
+        .where(and(eq(players.uid, uid), gte(players.credits, BOX_COST_CREDITS)))
+        .returning();
+
+      if (!debitedPlayer) {
+        throw new AppServiceError(
+          402,
+          'INSUFFICIENT_CREDITS',
+          `Il vous faut ${BOX_COST_CREDITS} crédits pour ouvrir une boîte.`,
+        );
+      }
+
+      // Tirage pondéré serveur (0 <= r < 1) via RNG cryptographique
+      const rollFraction = randomInt(0, 1_000_000) / 1_000_000;
+      const rolledSkin = rollCrateSkin(rollFraction);
+
+      const currentUnlocked = normalizeUnlockedSkins(debitedPlayer.unlockedBallSkins);
+      const alreadyOwned = currentUnlocked.includes(rolledSkin.id);
+      const nextUnlocked: BallSkinId[] = alreadyOwned
+        ? currentUnlocked
+        : [...currentUnlocked, rolledSkin.id];
+
+      if (!alreadyOwned) {
+        await tx
+          .update(players)
+          .set({ unlockedBallSkins: nextUnlocked })
+          .where(eq(players.id, debitedPlayer.id));
+      }
+
+      return {
+        skinId: rolledSkin.id,
+        alreadyOwned,
+        credits: debitedPlayer.credits,
+        unlockedBallSkins: nextUnlocked,
+        equippedBallSkin: resolveEquippedBallSkin(debitedPlayer.equippedBallSkin, nextUnlocked),
+      };
+    });
+  } catch (error) {
+    if (error instanceof AppServiceError) throw error;
+    console.error('openBallCrateForPlayer failed:', error);
+    throw new Error('Impossible d’ouvrir la boîte pour le moment.', { cause: error });
+  }
+}
+
+export async function equipBallSkinForPlayer(
+  uid: string,
+  email: string,
+  rawSkinId: string,
+  opts?: { emailVerified?: boolean },
+) {
+  try {
+    if (!isValidBallSkinId(rawSkinId)) {
+      throw new AppServiceError(400, 'INVALID_SKIN', 'Skin de bille invalide.');
+    }
+
+    await syncPlayerAndCredits(uid, email, opts);
+
+    const [player] = await db
+      .select()
+      .from(players)
+      .where(eq(players.uid, uid))
+      .limit(1);
+    if (!player) {
+      throw new AppServiceError(404, 'PLAYER_NOT_FOUND', 'Profil joueur introuvable.');
+    }
+
+    const unlocked = normalizeUnlockedSkins(player.unlockedBallSkins);
+    if (!unlocked.includes(rawSkinId)) {
+      throw new AppServiceError(403, 'SKIN_LOCKED', 'Vous devez d’abord débloquer ce skin.');
+    }
+
+    await db
+      .update(players)
+      .set({ equippedBallSkin: rawSkinId })
+      .where(eq(players.id, player.id));
+
+    return await syncPlayerAndCredits(uid, email, opts);
+  } catch (error) {
+    if (error instanceof AppServiceError) throw error;
+    console.error('equipBallSkinForPlayer failed:', error);
+    throw new Error('Impossible d’équiper ce skin de bille.', { cause: error });
   }
 }

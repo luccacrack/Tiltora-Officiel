@@ -1,7 +1,8 @@
+import type { BallSkinId } from '../shared/ballSkins';
 import type { RunMode } from '../shared/credits';
 import type { PinballTableRecord } from '../shared/tableTypes';
 
-export type AppView = 'catalog' | 'play' | 'leaderboards' | 'editor' | 'admin';
+export type AppView = 'catalog' | 'play' | 'leaderboards' | 'editor' | 'shop' | 'admin';
 
 export interface PlayerProfile {
   id: number;
@@ -17,6 +18,8 @@ export interface PlayerProfile {
   creditsAddedOnSync: number;
   totalBestScore: number;
   gamesPlayed: number;
+  unlockedBallSkins: BallSkinId[];
+  equippedBallSkin: BallSkinId;
 }
 
 export interface TableLeaderboardEntry {
@@ -48,4 +51,12 @@ export interface RunFinishResponse {
   credits: number;
   totalBestScore: number;
   isNewRecord: boolean;
+}
+
+export interface OpenBoxResponse {
+  skinId: BallSkinId;
+  alreadyOwned: boolean;
+  credits: number;
+  unlockedBallSkins: BallSkinId[];
+  equippedBallSkin: BallSkinId;
 }

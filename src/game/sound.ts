@@ -219,6 +219,49 @@ class PinballSoundEngine {
       osc.stop(now + idx * 0.08 + 0.24);
     });
   }
+  public playCrateTick(progress = 0) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    const baseFreq = 520 + (1 - Math.min(1, Math.max(0, progress))) * 220;
+    osc.frequency.setValueAtTime(baseFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.55, now + 0.032);
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.038);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.042);
+  }
+
+  public playCrateReveal(rarity: string) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const notes =
+      rarity === 'mythic'
+        ? [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98]
+        : rarity === 'legendary'
+          ? [440, 554.37, 659.25, 880, 1108.73]
+          : rarity === 'epic'
+            ? [392, 523.25, 659.25, 783.99]
+            : [392, 523.25, 659.25];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = rarity === 'mythic' || rarity === 'legendary' ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.07);
+      gain.gain.setValueAtTime(0.14, now + idx * 0.07);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.07 + 0.34);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.07);
+      osc.stop(now + idx * 0.07 + 0.36);
+    });
+  }
 }
 
 export const pinballSound = new PinballSoundEngine();

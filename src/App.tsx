@@ -3,6 +3,7 @@ import { AccountModal } from './components/AccountModal';
 import { AdminPanel } from './components/AdminPanel';
 import { LeaderboardsView } from './components/LeaderboardsView';
 import { PinballPlayScreen } from './components/PinballPlayScreen';
+import { ShopView } from './components/ShopView';
 import { TableCatalog } from './components/TableCatalog';
 import { TableEditor } from './components/TableEditor';
 import { authFetch, logOut, signInWithGoogle, supabase } from './lib/supabase';
@@ -336,6 +337,17 @@ export default function App() {
             >
               Éditeur
             </button>
+            <button
+              type="button"
+              onClick={() => setView('shop')}
+              className={`whitespace-nowrap shrink-0 transition-colors ${
+                view === 'shop'
+                  ? 'text-amber-400 underline underline-offset-8'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Boutique
+            </button>
             {profile?.role === 'admin' && (
               <button
                 type="button"
@@ -429,6 +441,14 @@ export default function App() {
               setView('catalog');
             }}
             onRequireSignIn={() => setAccountModalOpen(true)}
+          />
+        )}
+
+        {view === 'shop' && (
+          <ShopView
+            profile={profile}
+            onRequireSignIn={() => setAccountModalOpen(true)}
+            onProfileUpdated={(next) => setProfile(next)}
           />
         )}
 

@@ -5,10 +5,12 @@ import {
   adminUpdateTableSettings,
   createCommunityTableForPlayer,
   deleteTableForPlayer,
+  equipBallSkinForPlayer,
   finishRunForPlayer,
   getGlobalLeaderboard,
   getTableLeaderboard,
   listAllTables,
+  openBallCrateForPlayer,
   startRunForPlayer,
   syncPlayerAndCredits,
   updatePlayerPseudo,
@@ -204,6 +206,31 @@ export function createApiApp(): express.Express {
       }
       const updated = await adminUpdateTableSettings(uid, tableId, req.body ?? {});
       res.json({ table: updated });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  app.post('/api/shop/open-box', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const email = req.user!.email ?? '';
+      const emailVerified = Boolean(req.user!.emailVerified);
+      const result = await openBallCrateForPlayer(uid, email, { emailVerified });
+      res.json(result);
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  app.post('/api/shop/equip-skin', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const email = req.user!.email ?? '';
+      const emailVerified = Boolean(req.user!.emailVerified);
+      const skinId = String(req.body?.skinId ?? '');
+      const profile = await equipBallSkinForPlayer(uid, email, skinId, { emailVerified });
+      res.json({ profile });
     } catch (error) {
       sendError(res, error);
     }

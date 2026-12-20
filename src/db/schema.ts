@@ -22,6 +22,8 @@ export const players = pgTable('players', {
   lastCreditRegen: timestamp('last_credit_regen', { withTimezone: true }).notNull().defaultNow(),
   totalBestScore: bigint('total_best_score', { mode: 'number' }).notNull().default(0),
   gamesPlayed: integer('games_played').notNull().default(0),
+  unlockedBallSkins: jsonb('unlocked_ball_skins').$type<string[]>().notNull().default(['classic']),
+  equippedBallSkin: text('equipped_ball_skin').notNull().default('classic'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 

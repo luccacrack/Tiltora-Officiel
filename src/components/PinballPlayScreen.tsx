@@ -210,6 +210,8 @@ export function PinballPlayScreen({
 
   const onTestCompletedRef = useRef(onTestCompleted);
   onTestCompletedRef.current = onTestCompleted;
+  const equippedBallSkinRef = useRef(profile?.equippedBallSkin ?? 'classic');
+  equippedBallSkinRef.current = profile?.equippedBallSkin ?? 'classic';
 
   const bonusEligibleTable = !isTestMode && canTableGrantBonus(table);
 
@@ -482,7 +484,7 @@ export function PinballPlayScreen({
       if (canvas) {
         const ctx = canvas.getContext('2d');
         if (ctx) {
-          renderPinballFrame(ctx, sim);
+          renderPinballFrame(ctx, sim, false, equippedBallSkinRef.current);
         }
       }
 
