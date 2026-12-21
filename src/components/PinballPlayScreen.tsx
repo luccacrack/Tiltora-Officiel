@@ -1157,8 +1157,8 @@ export function PinballPlayScreen({
             )}
           </div>
 
-          {/* Commandes tactiles ergonomiques Mobile (dégagées du coin bas-droit Netlify) */}
-          <div className="lg:hidden shrink-0 px-1.5 pb-1.5 pt-0.5 space-y-1.5 bg-[#0B0E14]">
+          {/* Commandes tactiles ergonomiques Mobile (totalement au-dessus du badge Netlify bas-droit) */}
+          <div className="lg:hidden shrink-0 px-1.5 pb-1 pt-1 space-y-1.5 bg-[#0B0E14] border-t border-slate-800/70">
             {/* Rangée haute : Secouer gauche · Lanceur contextuel · Secouer droite */}
             <div className="grid grid-cols-[1fr_1.15fr_1fr] gap-1.5">
               <button
@@ -1171,7 +1171,7 @@ export function PinballPlayScreen({
                     navigator.vibrate(20);
                   }
                 }}
-                className="min-h-[38px] px-2 py-1.5 rounded-lg border border-slate-700/90 bg-slate-900 text-[11px] font-semibold text-slate-200 active:bg-sky-500/30 active:border-sky-400 touch-none select-none transition-colors"
+                className="min-h-[36px] px-2 py-1 rounded-lg border border-slate-700/90 bg-slate-900 text-[11px] font-semibold text-slate-200 active:bg-sky-500/30 active:border-sky-400 touch-none select-none transition-colors"
               >
                 ← Secouer
               </button>
@@ -1180,7 +1180,7 @@ export function PinballPlayScreen({
                 type="button"
                 onContextMenu={(e) => e.preventDefault()}
                 {...bindTouchControl('plunger')}
-                className={`min-h-[38px] px-2 py-1.5 rounded-lg border text-[11px] font-extrabold tracking-wide touch-none select-none transition-all ${
+                className={`min-h-[36px] px-2 py-1 rounded-lg border text-[11px] font-extrabold tracking-wide touch-none select-none transition-all ${
                   pressedPlunger
                     ? 'border-amber-300 bg-amber-400 text-slate-950 scale-[0.98]'
                     : hudWaitingInShooter
@@ -1201,19 +1201,19 @@ export function PinballPlayScreen({
                     navigator.vibrate(20);
                   }
                 }}
-                className="min-h-[38px] px-2 py-1.5 rounded-lg border border-slate-700/90 bg-slate-900 text-[11px] font-semibold text-slate-200 active:bg-sky-500/30 active:border-sky-400 touch-none select-none transition-colors"
+                className="min-h-[36px] px-2 py-1 rounded-lg border border-slate-700/90 bg-slate-900 text-[11px] font-semibold text-slate-200 active:bg-sky-500/30 active:border-sky-400 touch-none select-none transition-colors"
               >
                 Secouer →
               </button>
             </div>
 
-            {/* Rangée basse : Deux larges pads pouces pour les batteurs (libellé centré en haut) */}
+            {/* Rangée basse : Deux larges pads pouces pour les batteurs, dégagés au-dessus du badge Netlify */}
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
                 onContextMenu={(e) => e.preventDefault()}
                 {...bindTouchControl('left')}
-                className={`min-h-[66px] px-3 pt-2.5 pb-4 rounded-xl border-2 text-sm font-extrabold tracking-wide flex items-start justify-center touch-none select-none transition-colors ${
+                className={`min-h-[56px] px-3 py-2 rounded-xl border-2 text-sm font-extrabold tracking-wide flex items-center justify-center touch-none select-none transition-colors ${
                   pressedLeft
                     ? 'border-amber-300 bg-amber-500 text-slate-950 shadow-[0_0_20px_rgba(245,158,11,0.45)]'
                     : 'border-slate-600/80 bg-slate-800/95 text-slate-100'
@@ -1226,7 +1226,7 @@ export function PinballPlayScreen({
                 type="button"
                 onContextMenu={(e) => e.preventDefault()}
                 {...bindTouchControl('right')}
-                className={`min-h-[66px] px-3 pt-2.5 pb-4 rounded-xl border-2 text-sm font-extrabold tracking-wide flex items-start justify-center touch-none select-none transition-colors ${
+                className={`min-h-[56px] px-3 py-2 rounded-xl border-2 text-sm font-extrabold tracking-wide flex items-center justify-center touch-none select-none transition-colors ${
                   pressedRight
                     ? 'border-amber-300 bg-amber-500 text-slate-950 shadow-[0_0_20px_rgba(245,158,11,0.45)]'
                     : 'border-slate-600/80 bg-slate-800/95 text-slate-100'
