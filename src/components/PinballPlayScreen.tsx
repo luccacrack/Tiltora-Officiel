@@ -185,6 +185,26 @@ export function PinballPlayScreen({
   const [hudBallSaver, setHudBallSaver] = useState(false);
   const [hudTilted, setHudTilted] = useState(false);
   const [hudBonusClaimed, setHudBonusClaimed] = useState(false);
+  const [hudWaitingInShooter, setHudWaitingInShooter] = useState(true);
+  const [pressedLeft, setPressedLeft] = useState(false);
+  const [pressedRight, setPressedRight] = useState(false);
+  const [pressedPlunger, setPressedPlunger] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 1024 : false,
+  );
+  const isMobileViewportRef = useRef(isMobileViewport);
+  isMobileViewportRef.current = isMobileViewport;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => {
+      const mobile = window.innerWidth < 1024;
+      setIsMobileViewport(mobile);
+      isMobileViewportRef.current = mobile;
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const [muted, setMuted] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -230,9 +250,18 @@ export function PinballPlayScreen({
       else if (action === 'right') right = true;
       else if (action === 'plunger') plunger = true;
     }
+    const newlyPressed =
+      (left && !inputRef.current.leftFlipper) ||
+      (right && !inputRef.current.rightFlipper);
+    if (newlyPressed && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(10);
+    }
     inputRef.current.leftFlipper = left;
     inputRef.current.rightFlipper = right;
     inputRef.current.plungerHeld = plunger;
+    setPressedLeft(left);
+    setPressedRight(right);
+    setPressedPlunger(plunger);
   }, []);
 
   const resetInputs = useCallback(() => {
@@ -241,6 +270,9 @@ export function PinballPlayScreen({
     inputRef.current.rightFlipper = false;
     inputRef.current.plungerHeld = false;
     inputRef.current.nudgeDir = 0;
+    setPressedLeft(false);
+    setPressedRight(false);
+    setPressedPlunger(false);
   }, []);
 
   const finalizeRunOnServer = useCallback(
@@ -381,6 +413,7 @@ export function PinballPlayScreen({
     let prevGoalHint = '';
     let prevTilted = false;
     let prevBonusReached = false;
+    let prevWaitingShooter = true;
 
     const tick = (now: number) => {
       const rawDt = (now - lastTime) / 1000;
@@ -422,6 +455,9 @@ export function PinballPlayScreen({
           .join(',');
         const tiltedOn = sim.tiltTimer > 0;
         const nextHint = getPlayfieldGoalHint(sim);
+        const waitingInShooter = sim.balls.some(
+          (b) => b.inShooterLane && Math.abs(b.vy) < 25,
+        );
 
         const shouldSyncScore = sim.score !== prevScore && now - lastHudSync > 70;
         const shouldSyncDiscrete =
@@ -440,7 +476,8 @@ export function PinballPlayScreen({
           unlockedKey !== prevUnlockedKey ||
           nextHint !== prevGoalHint ||
           tiltedOn !== prevTilted ||
-          sim.bonusNotified !== prevBonusReached;
+          sim.bonusNotified !== prevBonusReached ||
+          waitingInShooter !== prevWaitingShooter;
 
         if (shouldSyncScore || shouldSyncDiscrete) {
           lastHudSync = now;
@@ -461,6 +498,7 @@ export function PinballPlayScreen({
           prevGoalHint = nextHint;
           prevTilted = tiltedOn;
           prevBonusReached = sim.bonusNotified;
+          prevWaitingShooter = waitingInShooter;
 
           setHudScore(sim.score);
           setHudBall(sim.ballNumber);
@@ -471,6 +509,7 @@ export function PinballPlayScreen({
           setHudBallSaver(saverSec > 0);
           setHudTilted(tiltedOn);
           setHudBonusClaimed(sim.bonusNotified);
+          setHudWaitingInShooter(waitingInShooter);
         }
 
         if (sim.isGameOver) {
@@ -484,7 +523,13 @@ export function PinballPlayScreen({
       if (canvas) {
         const ctx = canvas.getContext('2d');
         if (ctx) {
-          renderPinballFrame(ctx, sim, false, equippedBallSkinRef.current);
+          renderPinballFrame(
+            ctx,
+            sim,
+            false,
+            equippedBallSkinRef.current,
+            isMobileViewportRef.current,
+          );
         }
       }
 
@@ -723,12 +768,12 @@ export function PinballPlayScreen({
   const jackpotTargetIds = Array.from(getActiveGoalHighlights(simRef.current).jackpotIds);
 
   return (
-    <div className="min-h-[100dvh] lg:min-h-screen bg-[#0B0E14] text-slate-100 flex flex-col lg:items-center lg:justify-center px-2 py-2 lg:p-5">
-      <div className="w-full max-w-[1120px] flex-1 lg:flex-initial grid grid-cols-1 lg:grid-cols-[480px_1fr] gap-4 lg:gap-6 items-start">
-        {/* Colonne Plateau + Commandes (tient intégralement dans 100dvh sur mobile) */}
-        <div className="relative mx-auto w-full max-w-[480px] h-[calc(100dvh-16px)] lg:h-auto flex flex-col gap-1.5 lg:gap-2.5">
-          {/* Barre HUD Arcade Mobile (masquée sur desktop car le panneau latéral est affiché) */}
-          <div className="lg:hidden shrink-0 rounded-xl border border-slate-800/90 arcade-surface px-2.5 py-1.5 shadow-lg">
+    <div className="pinball-mobile-lock pinball-mobile-safe-top pinball-mobile-safe-bottom h-[100dvh] lg:h-auto lg:min-h-screen bg-[#0B0E14] text-slate-100 flex flex-col lg:items-center lg:justify-center px-0 py-0 lg:p-5 overflow-hidden lg:overflow-visible">
+      <div className="w-full max-w-[1120px] flex-1 min-h-0 lg:flex-initial grid grid-cols-1 lg:grid-cols-[480px_1fr] gap-0 lg:gap-6 items-start">
+        {/* Colonne Plateau + Commandes (bord à bord sur mobile pour maximiser la lisibilité) */}
+        <div className="relative mx-auto w-full max-w-[520px] lg:max-w-[480px] h-full lg:h-auto flex flex-col gap-1 lg:gap-2.5 min-h-0">
+          {/* Barre HUD Arcade Mobile (compacte) */}
+          <div className="lg:hidden shrink-0 mx-1.5 mt-1 rounded-xl border border-slate-800/90 arcade-surface px-2 py-1 shadow-lg">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
@@ -859,19 +904,28 @@ export function PinballPlayScreen({
           </div>
 
           <div
-            className={`relative flex-1 min-h-0 lg:flex-initial flex items-center justify-center rounded-xl border-2 ${themeMeta.bezelClass} p-1.5 lg:p-2 mx-auto w-full`}
+            className={`relative flex-1 min-h-0 lg:flex-initial flex items-center justify-center rounded-none border-y lg:rounded-xl lg:border-2 ${themeMeta.bezelClass} p-0 lg:p-2 mx-auto w-full overflow-hidden`}
           >
             <canvas
               ref={canvasRef}
               width={PLAYFIELD_WIDTH}
               height={PLAYFIELD_HEIGHT}
               data-testid="pinball-canvas"
+              onContextMenu={(e) => e.preventDefault()}
               onPointerDown={handleCanvasPointerDown}
               onPointerUp={handleCanvasPointerUp}
               onPointerCancel={handleCanvasPointerUp}
               onLostPointerCapture={handleCanvasPointerUp}
-              className="h-full w-auto max-h-full max-w-full lg:h-auto lg:max-h-[calc(100vh-146px)] mx-auto block rounded-lg bg-[#0B0F17] aspect-[480/780] touch-none shadow-[inset_0_0_18px_rgba(0,0,0,0.85)]"
+              className="h-full w-auto max-h-full max-w-full lg:h-auto lg:max-h-[calc(100vh-146px)] mx-auto block rounded-none lg:rounded-lg bg-[#0B0F17] aspect-[480/780] touch-none shadow-[inset_0_0_18px_rgba(0,0,0,0.85)]"
             />
+
+            {/* Retour visuel immédiat quand on appuie sur les côtés gauche/droite (mobile) */}
+            {screenState === 'playing' && pressedLeft && (
+              <div className="lg:hidden pointer-events-none absolute inset-y-0 left-0 w-10 bg-gradient-to-r from-amber-400/22 to-transparent" />
+            )}
+            {screenState === 'playing' && pressedRight && (
+              <div className="lg:hidden pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-amber-400/22 to-transparent" />
+            )}
 
             {/* Overlay Démarrage */}
             {screenState === 'title' && (
@@ -1103,34 +1157,126 @@ export function PinballPlayScreen({
             )}
           </div>
 
-          {/* Commandes tactiles multi-touch / souris sous le plateau */}
-          <div className="shrink-0 space-y-1.5">
+          {/* Commandes tactiles ergonomiques Mobile (dégagées du coin bas-droit Netlify) */}
+          <div className="lg:hidden shrink-0 px-1.5 pb-1.5 pt-0.5 space-y-1.5 bg-[#0B0E14]">
+            {/* Rangée haute : Secouer gauche · Lanceur contextuel · Secouer droite */}
+            <div className="grid grid-cols-[1fr_1.15fr_1fr] gap-1.5">
+              <button
+                type="button"
+                onContextMenu={(e) => e.preventDefault()}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  inputRef.current.nudgeDir = -1;
+                  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+                    navigator.vibrate(20);
+                  }
+                }}
+                className="min-h-[38px] px-2 py-1.5 rounded-lg border border-slate-700/90 bg-slate-900 text-[11px] font-semibold text-slate-200 active:bg-sky-500/30 active:border-sky-400 touch-none select-none transition-colors"
+              >
+                ← Secouer
+              </button>
+
+              <button
+                type="button"
+                onContextMenu={(e) => e.preventDefault()}
+                {...bindTouchControl('plunger')}
+                className={`min-h-[38px] px-2 py-1.5 rounded-lg border text-[11px] font-extrabold tracking-wide touch-none select-none transition-all ${
+                  pressedPlunger
+                    ? 'border-amber-300 bg-amber-400 text-slate-950 scale-[0.98]'
+                    : hudWaitingInShooter
+                      ? 'border-amber-400 bg-amber-500/30 text-amber-100 shadow-[0_0_16px_rgba(245,158,11,0.35)] animate-pulse'
+                      : 'border-slate-800 bg-slate-900/70 text-slate-500'
+                }`}
+              >
+                {pressedPlunger ? 'CHARGEMENT…' : hudWaitingInShooter ? 'MAINTENIR TIRER' : 'LANCEUR'}
+              </button>
+
+              <button
+                type="button"
+                onContextMenu={(e) => e.preventDefault()}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  inputRef.current.nudgeDir = 1;
+                  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+                    navigator.vibrate(20);
+                  }
+                }}
+                className="min-h-[38px] px-2 py-1.5 rounded-lg border border-slate-700/90 bg-slate-900 text-[11px] font-semibold text-slate-200 active:bg-sky-500/30 active:border-sky-400 touch-none select-none transition-colors"
+              >
+                Secouer →
+              </button>
+            </div>
+
+            {/* Rangée basse : Deux larges pads pouces pour les batteurs (libellé centré en haut) */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onContextMenu={(e) => e.preventDefault()}
+                {...bindTouchControl('left')}
+                className={`min-h-[66px] px-3 pt-2.5 pb-4 rounded-xl border-2 text-sm font-extrabold tracking-wide flex items-start justify-center touch-none select-none transition-colors ${
+                  pressedLeft
+                    ? 'border-amber-300 bg-amber-500 text-slate-950 shadow-[0_0_20px_rgba(245,158,11,0.45)]'
+                    : 'border-slate-600/80 bg-slate-800/95 text-slate-100'
+                }`}
+              >
+                ◀ GAUCHE
+              </button>
+
+              <button
+                type="button"
+                onContextMenu={(e) => e.preventDefault()}
+                {...bindTouchControl('right')}
+                className={`min-h-[66px] px-3 pt-2.5 pb-4 rounded-xl border-2 text-sm font-extrabold tracking-wide flex items-start justify-center touch-none select-none transition-colors ${
+                  pressedRight
+                    ? 'border-amber-300 bg-amber-500 text-slate-950 shadow-[0_0_20px_rgba(245,158,11,0.45)]'
+                    : 'border-slate-600/80 bg-slate-800/95 text-slate-100'
+                }`}
+              >
+                DROIT ▶
+              </button>
+            </div>
+          </div>
+
+          {/* Commandes clavier / souris Desktop (inchangées sur grand écran) */}
+          <div className="hidden lg:block shrink-0 space-y-1.5">
             <div className="grid grid-cols-[1fr_0.82fr_1fr] gap-2">
               <button
                 type="button"
                 {...bindTouchControl('left')}
-                className="min-h-[48px] lg:min-h-[42px] px-2 py-2 rounded-lg border border-slate-700 bg-slate-800/95 text-xs font-bold text-slate-100 active:bg-amber-500 active:text-slate-950 touch-none select-none transition-colors"
+                className={`min-h-[42px] px-2 py-2 rounded-lg border text-xs font-bold touch-none select-none transition-colors ${
+                  pressedLeft
+                    ? 'border-amber-400 bg-amber-500 text-slate-950'
+                    : 'border-slate-700 bg-slate-800/95 text-slate-100'
+                }`}
               >
                 <span>Batteur Gauche</span>
-                <span className="hidden sm:inline text-slate-400 font-medium"> (←/Q)</span>
+                <span className="text-slate-400 font-medium"> (←/Q)</span>
               </button>
 
               <button
                 type="button"
                 {...bindTouchControl('plunger')}
-                className="min-h-[48px] lg:min-h-[42px] px-2 py-2 rounded-lg border border-amber-500/60 bg-amber-500/20 text-xs font-bold text-amber-200 active:bg-amber-500 active:text-slate-950 touch-none select-none transition-colors"
+                className={`min-h-[42px] px-2 py-2 rounded-lg border text-xs font-bold touch-none select-none transition-colors ${
+                  pressedPlunger
+                    ? 'border-amber-300 bg-amber-500 text-slate-950'
+                    : 'border-amber-500/60 bg-amber-500/20 text-amber-200'
+                }`}
               >
                 <span>Tirer</span>
-                <span className="hidden sm:inline text-amber-300/80 font-medium"> (Espace)</span>
+                <span className="text-amber-300/80 font-medium"> (Espace)</span>
               </button>
 
               <button
                 type="button"
                 {...bindTouchControl('right')}
-                className="min-h-[48px] lg:min-h-[42px] px-2 py-2 rounded-lg border border-slate-700 bg-slate-800/95 text-xs font-bold text-slate-100 active:bg-amber-500 active:text-slate-950 touch-none select-none transition-colors"
+                className={`min-h-[42px] px-2 py-2 rounded-lg border text-xs font-bold touch-none select-none transition-colors ${
+                  pressedRight
+                    ? 'border-amber-400 bg-amber-500 text-slate-950'
+                    : 'border-slate-700 bg-slate-800/95 text-slate-100'
+                }`}
               >
                 <span>Batteur Droit</span>
-                <span className="hidden sm:inline text-slate-400 font-medium"> (→/D)</span>
+                <span className="text-slate-400 font-medium"> (→/D)</span>
               </button>
             </div>
 
@@ -1142,7 +1288,7 @@ export function PinballPlayScreen({
                 }}
                 className="py-1.5 rounded-lg border border-slate-800 bg-slate-900/90 text-[11px] font-medium text-slate-300 hover:text-white active:bg-sky-500/20 touch-none select-none transition-colors"
               >
-                ← Secouer gauche <span className="hidden sm:inline">(Shift G)</span>
+                ← Secouer gauche (Shift G)
               </button>
               <button
                 type="button"
@@ -1151,7 +1297,7 @@ export function PinballPlayScreen({
                 }}
                 className="py-1.5 rounded-lg border border-slate-800 bg-slate-900/90 text-[11px] font-medium text-slate-300 hover:text-white active:bg-sky-500/20 touch-none select-none transition-colors"
               >
-                Secouer droite → <span className="hidden sm:inline">(Shift D)</span>
+                Secouer droite → (Shift D)
               </button>
             </div>
           </div>

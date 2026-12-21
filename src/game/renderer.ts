@@ -144,6 +144,7 @@ export function renderPinballFrame(
   sim: PinballSimulation,
   isEditor = false,
   ballSkinId: BallSkinId = 'classic',
+  isTouchMode = false,
 ): void {
   const { table } = sim;
   const { theme } = table;
@@ -592,10 +593,16 @@ export function renderPinballFrame(
     );
     if (waitingInShooter) {
       ctx.save();
-      ctx.fillStyle = 'rgba(248, 250, 252, 0.9)';
-      ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
+      ctx.fillStyle = 'rgba(254, 243, 199, 0.94)';
+      ctx.font = '700 11.5px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = 'right';
-      ctx.fillText('Espace / ↓ pour lancer', 404, 492);
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+      ctx.shadowBlur = 6;
+      ctx.fillText(
+        isTouchMode ? 'Maintenir TIRER ↓' : 'Espace / ↓ pour lancer',
+        406,
+        492,
+      );
       ctx.restore();
     }
   }
